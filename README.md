@@ -7,6 +7,7 @@ Ishii midió concentraciones intracelulares en 30 cultivos. La tabla de análisi
 | [01 · Auditoría, preparación y análisis exploratorio](01_auditoria_preparacion.ipynb) | Qué midió cada estudio, cómo se eligieron las señales, qué falta y cómo se distribuyen las mediciones originales. |
 | [02 · Evaluación, imputación y análisis estadístico](02_imputacion_evaluacion.ipynb) | Cómo se ocultan mediciones, se comparan métodos, se evalúan intervalos y se estudia el efecto de completar las casillas vacías. |
 | [Fase I · Selección de metabolitos predictores](fase1/README.md) | Cuáles son las asociaciones de Spearman y qué ocurre al elegir predictores en cada entrenamiento. Incluye las métricas globales y el gráfico de diferencias de error. |
+| [Fase II · Proteínas y predicción de metabolitos](fase2/README.md) | Qué proteínas se midieron en los mismos cultivos, cuándo aportan información frente a los metabolitos y en cuáles huecos hay evidencia para usarlas. |
 
 Para consultar una sustancia en los cuadernos, cambie `METABOLITO`, por ejemplo a `fum` (fumarato), `cit` (citrato) o `atp`. El [inventario de señales](protocolo/resultados/inventario.csv) permite buscar su nombre y protocolo analítico.
 
