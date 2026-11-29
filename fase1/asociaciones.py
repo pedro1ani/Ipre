@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import false_discovery_control, rankdata, spearmanr
 
-from protocolo.datos import PRIV, SEMILLA, leer_matriz
+from protocolo.datos import PRIV, PUB, SEMILLA, leer_matriz
 from protocolo.diseno import elegibilidad
 
 SALIDA = PRIV / "fase1"
@@ -132,6 +132,8 @@ def estudiar(x, g, series, nombre, inferencia, destino):
     ranking["orden"] = ranking.groupby("objetivo").abs_rho.rank(method="first",ascending=False)
     ranking.to_csv(dest/"ranking.csv",index=False)
     # Pares ilustrativos, no pruebas independientes tras elegir extremos del ranking.
+    inventario = pd.read_csv(PUB / "inventario.csv").set_index("variable")
+    etiquetas = inventario.original_label.to_dict()
     fig,axes = plt.subplots(2,2,figsize=(10,7),constrained_layout=True)
     for ax,y in zip(axes.flat,("fum","pep","s7p","succ")):
         candidatos=ranking[(ranking.objetivo==y)&ranking.rho.notna()]
@@ -142,7 +144,7 @@ def estudiar(x, g, series, nombre, inferencia, destino):
         f=candidatos.iloc[0]
         z=x[[y,f.atributo]].dropna()
         ax.scatter(z.iloc[:,1],z.iloc[:,0],s=24,color="#147572")
-        ax.set(xlabel=f.atributo+" (mM)",ylabel=y+" (mM)",
+        ax.set(xlabel=etiquetas.get(f.atributo,f.atributo)+" (mM)",ylabel=etiquetas.get(y,y)+" (mM)",
                title=f"ρ={f.rho:.2f}; {f.n} pares, {f.grupos} grupos")
     fig.suptitle(nombre+" · relación con mayor |ρ| para cuatro objetivos")
     fig.savefig(dest/"relaciones.png",dpi=150)

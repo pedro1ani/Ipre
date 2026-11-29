@@ -61,3 +61,4 @@ jobs:
             salida_protocolo/fase1/baseline_intervalos.csv
             salida_protocolo/fase1/spearman_threshold_analysis.csv
             salida_protocolo/fase1/baseline_vs_spearman.csv
+            salida_protocolo/fase1/error_pareado.png

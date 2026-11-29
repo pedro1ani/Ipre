@@ -6,6 +6,7 @@ Ishii midió concentraciones intracelulares en 30 cultivos. La tabla de análisi
 | --- | --- |
 | [01 · Auditoría, preparación y análisis exploratorio](01_auditoria_preparacion.ipynb) | Qué midió cada estudio, cómo se eligieron las señales, qué falta y cómo se distribuyen las mediciones originales. |
 | [02 · Evaluación, imputación y análisis estadístico](02_imputacion_evaluacion.ipynb) | Cómo se ocultan mediciones, se comparan métodos, se evalúan intervalos y se estudia el efecto de completar las casillas vacías. |
+| [Fase I · Selección de metabolitos predictores](fase1/README.md) | Cuáles son las asociaciones de Spearman y qué ocurre al elegir predictores en cada entrenamiento. Incluye las métricas globales y el gráfico de diferencias de error. |
 
 Para consultar una sustancia en los cuadernos, cambie `METABOLITO`, por ejemplo a `fum` (fumarato), `cit` (citrato) o `atp`. El [inventario de señales](protocolo/resultados/inventario.csv) permite buscar su nombre y protocolo analítico.
 
@@ -48,6 +49,3 @@ python -m unittest discover -s tests
 En Jupyter seleccione el mismo entorno y ejecute los cuadernos de arriba abajo. El cuaderno 01 solo necesita la preparación de fuentes. El 02 reutiliza los resultados si están completos; en su primera ejecución puede tardar varios minutos porque ajusta modelos y genera sorteos posteriores.
 
 Los [resúmenes de la validación de referencia](protocolo/resultados/) están en el repositorio. Las tablas detalladas, matrices, sorteos y figuras de la comparación de estrategias se generan en su equipo dentro de `salida_protocolo/`, separadas de SQLite y de los archivos versionados. El [índice de salidas](protocolo/resultados/README.md) indica qué abrir para responder cada pregunta. Para cambiar la carpeta de trabajo, defina la variable de entorno `IPRE_DETALLE`.
-
-
-La [fase I de selección de atributos](fase1/README.md) compara filtros de Spearman dentro de las particiones de entrenamiento y mide su efecto sobre el error, las abstenciones y la incertidumbre.

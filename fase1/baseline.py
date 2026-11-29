@@ -13,6 +13,7 @@ from protocolo.datos import PRIV, PUB, RAIZ, SEMILLA, guardar_json, huella, leer
 from protocolo.diseno import elegibilidad
 from protocolo.validar import leer_split, particiones, seleccionar, versiones
 from .asociaciones import SALIDA
+from .control_reglas import reproducir_reglas
 
 
 def inventario_sql():
@@ -53,7 +54,7 @@ def inventario_sql():
                         for d in pd.read_sql(q,db).to_dict("records"):
                             filas.append(dict(base=rel,tabla=nombre,nivel="disponibilidad",categoria=categoria,**d))
     for carpeta,archivo,nivel in [("fisiologia","inventario.csv","tasa_o_flujo_documentado"),
-                                  ("proteinas","inventario_proteico.csv","proteina_por_cultivo")]:
+                                  ("proteinas/detalle","inventario_proteico.csv","proteina_por_cultivo")]:
         for d in pd.read_csv(PRIV/carpeta/archivo).to_dict("records"):
             filas.append(dict(nivel=nivel,tabla=carpeta+"/"+archivo,**d))
     tasas=pd.read_csv(RAIZ/"estudios_complementarios"/"tasas_documentadas.csv")
@@ -117,7 +118,7 @@ def validar_intervalos(ish):
     pd.DataFrame(filas).to_csv(SALIDA/"baseline_intervalos.csv",index=False)
 
 
-def ejecutar():
+def ejecutar(procesos=4):
     SALIDA.mkdir(parents=True,exist_ok=True)
     n_sql=verificar()
     # Este control protege fuentes, código científico, orden, librerías y máscaras originales.
@@ -190,7 +191,8 @@ def ejecutar():
             g["motivo"]=z.motivo.to_numpy() if m=="Regla_original" else g.evento.map(etapa).fillna("objetivo_sin_ajuste")
             g["IQR_train"]=g.objetivo.map(tr.quantile(.75)-tr.quantile(.25))
             ensayos.append(g)
-    tabla=pd.concat(ensayos,ignore_index=True)
+    respaldos, comparado_archivo = reproducir_reglas(procesos)
+    tabla=pd.concat([*ensayos, respaldos],ignore_index=True)
     tabla["prueba"]=np.where(tabla.fold.str.startswith("E"),"perturbacion","serie")
     tabla.to_csv(SALIDA/"baseline_predicciones.csv",index=False)
     pd.DataFrame(atributos).to_csv(SALIDA/"baseline_atributos.csv",index=False)
@@ -236,9 +238,13 @@ def ejecutar():
     candidatas,pr=leer_split("real",ish,meta,con_verdad=False)
     real=reconstruir_opciones(candidatas,pr).copy()
     real["Regla_original"]=pd.read_csv(PRIV/"auditoria_huecos.csv").set_index("evento").pred
+    reglas_reales=pd.read_csv(PRIV/"revision"/"huecos.csv.gz")
+    otras=["Respaldo_KNN", "Respaldo_interno", "Jerarquica"]
+    for m in otras:
+        real[m]=reglas_reales.loc[reglas_reales.estrategia.eq(m)].set_index("evento").pred
     real=real.join(candidatas.set_index("evento").objetivo)
     respuestas=[]
-    for m in [*modelos.METODOS,"Regla_original"]:
+    for m in [*modelos.METODOS,"Regla_original",*otras]:
         for y,t in [("TODOS",real),*real.groupby("objetivo")]:
             respuestas.append(dict(metodo=m,objetivo=y,huecos=len(t),resueltas=int(t[m].count()),
                 pendientes=int(t[m].isna().sum()),objetivos_con_huecos=t.objetivo.nunique(),
@@ -260,6 +266,8 @@ def ejecutar():
              mascara_sha256=json.loads((PRIV/"congelado.json").read_text())["mascaras"],
              particiones=registro["particiones"],huellas_entrenamiento=registro["entradas"],
              codigo_base=registro["codigo"],unidades_escalado="StandardScaler solo train; regreso a mM")
+    cfg["ocho_estrategias_reajustadas"] = True
+    cfg["contraste_con_ocho_predicciones_archivadas"] = comparado_archivo
     guardar_json(SALIDA/"baseline_config.json",cfg)
     pd.read_csv(PRIV/"auditoria_huecos.csv").groupby(["objetivo","estado"]).size().rename("huecos").to_csv(
         SALIDA/"abstencion_real_control.csv")

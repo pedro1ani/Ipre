@@ -2,14 +2,21 @@
 
 La pregunta es si un subconjunto de concentraciones permite reconstruir mejor una medición conocida de Ishii en un cultivo excluido. El análisis de asociaciones y la prueba de predicción se ejecutan por separado. Gerosa MMC2 aporta una comparación descriptiva independiente; no se añaden sus condiciones al entrenamiento de las estrategias nuevas. Las proteínas, tasas y flujos figuran en el inventario, pero no son atributos de estos modelos. Las concentraciones permanecen en mM.
 
+**Resultado de la evaluación.** Para KNN, seleccionar el panel por objetivo redujo el MAE en 0,0198 mM al excluir perturbaciones, pero lo aumentó en 0,0138 mM al excluir series. Los dos intervalos de la diferencia incluyen cero. En la regresión bayesiana directa, usar todos los predictores en lugar de los tres ponderados redujo el MAE por perturbación en 0,0221 mM (IC 95 %: −0,0354 a −0,0073); al excluir series el cambio fue −0,0031 mM (−0,0372 a +0,0289). Estos contrastes exploratorios no justifican imponer el mismo filtro en todas las condiciones.
+
+![Diferencias de MAE en las mismas mediciones, por método y prueba](resultados/error_pareado.png)
+
+[Error, cobertura y bandas de cada estrategia](resultados/metricas_globales.csv) · [Diferencias pareadas e intervalos](resultados/efecto_pareado_global.csv). Un valor negativo indica menor MAE que el control de tres predictores ponderados. En el contraste KNN adaptativo el control usa tres vecinos; el candidato selecciona tanto el panel como el número de vecinos.
+
 Desde la raíz, con las versiones de `requirements.txt` instaladas:
 
 ```bash
 python -m unittest discover -s tests -p test_fase1.py
 python -m fase1 --procesos 4
+python -m fase1.entregar
 ```
 
-Se puede ejecutar un bloque con `--bloque control`, `asociacion` o `seleccion`. Los resultados se escriben en `salida_protocolo/fase1/`; `IPRE_DETALLE` permite elegir otra carpeta desde el inicio. La primera ejecución reconstruye el control si no existe; tarda más porque ajusta modelos y simula los intervalos. Para reutilizar resultados deben coincidir las fuentes, el código, el orden, el entorno, las particiones y las máscaras. Los CSV originales de resultados son la referencia; las nuevas estimaciones no reemplazan mediciones.
+Se puede ejecutar un bloque con `--bloque control`, `asociacion` o `seleccion`. La opción `--bloque informe` vuelve a generar las tablas de lectura y la figura sin reajustar modelos. Los resultados se escriben en `salida_protocolo/fase1/`; `IPRE_DETALLE` permite elegir otra carpeta desde el inicio. La primera ejecución reconstruye el control si no existe; tarda más porque ajusta modelos y simula los intervalos. Para reutilizar resultados deben coincidir las fuentes, el código, el orden, el entorno, las particiones y las máscaras. El segundo comando de análisis empaqueta los resultados en `salida_protocolo/IPre_Fase_I_resultados.zip`.
 
 | Bloque | Archivos principales | Qué responde |
 | --- | --- | --- |
@@ -32,3 +39,7 @@ Cada objetivo iterativo usa una cadena ajustada a la diana y sus predictores; se
 El MAE en mM se muestra por objetivo; macro da a cada metabolito igual peso y micro a cada consulta. Se informa también RMSE, sesgo (predicción − medición), MAE/IQR de Ishii de entrenamiento, abstenciones, dispersión entre grupos y ΔMAE pareado con bootstrap de perturbaciones. Un ΔMAE negativo favorece al candidato **en las celdas comunes**: revisar también las celdas que pierde. Para comparar la incertidumbre de todas las estrategias se construye aparte una banda residual nominal del 90 % por objetivo y tipo de máscara usando errores internos y un máximo por perturbación. Sin ≥9 grupos de calibración no se emite. Se informa disponibilidad, acierto entre bandas emitidas y ancho. Es una banda de validación cruzada, sin garantía exacta de cobertura después de seleccionar modelos. No debe confundirse con el intervalo posterior del control.
 
 Las matrices nuevas se limitan a selección y evaluación. No se promueve un filtro a la imputación final ni se atribuye valor predictivo a las proteínas únicamente porque aparezca una correlación.
+
+Para revisar un caso concreto, busque el nombre en `diccionario_metabolitos.csv` y la decisión en `protocolo_por_objetivo.csv`. Este último muestra qué panel produce la selección interna al usar los 30 cultivos; el efecto fuera de entrenamiento se consulta en `comparacion_pareada_por_objetivo.csv.gz`. El listado por partición separa los predictores elegidos de los que conservan variación en las filas utilizadas por Bayesian Ridge directa. La auditoría de referencia reproduce las ocho estrategias del cuaderno 02, incluidas las dos alternativas de respaldo y la jerárquica.
+
+Las referencias de implementación son [Spearman en SciPy](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.spearmanr.html), [corrección de comparaciones múltiples](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.false_discovery_control.html) y [validación anidada en scikit-learn](https://scikit-learn.org/stable/auto_examples/model_selection/plot_nested_cross_validation_iris.html).
