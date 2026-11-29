@@ -49,3 +49,5 @@ En Jupyter seleccione el mismo entorno y ejecute los cuadernos de arriba abajo. 
 
 Los [resúmenes de la validación de referencia](protocolo/resultados/) están en el repositorio. Las tablas detalladas, matrices, sorteos y figuras de la comparación de estrategias se generan en su equipo dentro de `salida_protocolo/`, separadas de SQLite y de los archivos versionados. El [índice de salidas](protocolo/resultados/README.md) indica qué abrir para responder cada pregunta. Para cambiar la carpeta de trabajo, defina la variable de entorno `IPRE_DETALLE`.
 
+
+La [fase I de selección de atributos](fase1/README.md) compara filtros de Spearman dentro de las particiones de entrenamiento y mide su efecto sobre el error, las abstenciones y la incertidumbre.
