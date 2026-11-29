@@ -8,6 +8,12 @@ Ishii midió concentraciones intracelulares en 30 cultivos. La tabla de análisi
 | [02 · Evaluación, imputación y análisis estadístico](02_imputacion_evaluacion.ipynb) | Cómo se ocultan mediciones, se comparan métodos, se evalúan intervalos y se estudia el efecto de completar las casillas vacías. |
 | [Fase I · Selección de metabolitos predictores](fase1/README.md) | Cuáles son las asociaciones de Spearman y qué ocurre al elegir predictores en cada entrenamiento. Incluye las métricas globales y el gráfico de diferencias de error. |
 | [Fase II · Proteínas y predicción de metabolitos](fase2/README.md) | Qué proteínas se midieron en los mismos cultivos, cuándo aportan información frente a los metabolitos y en cuáles huecos hay evidencia para usarlas. |
+| [07 · Imputación multiómica](notebooks/07_imputation.ipynb) | Compara siete formas de elegir metabolitos y proteínas. Permite ver qué atributos entraron en cada ajuste y cuánto cambió el error en las mismas mediciones. |
+| [08 · Validación y decisión final](notebooks/08_validation.ipynb) | Muestra cuándo se acepta una estimación, cuándo se usa la mediana y cuándo la casilla queda vacía. |
+
+Los **ocho bloques de la segunda etapa** tienen [un cuaderno por pregunta](notebooks/README.md). Para revisar la conclusión, comience por el **08** y use el **07** para examinar el aporte de proteínas. El [protocolo de decisión](docs/protocolo_imputacion.md) incluye la metodología, las cifras y las instrucciones de ejecución. En los 648 huecos reales, 109 estimaciones usaron otros metabolitos del cultivo, 50 usaron la mediana y 489 quedaron pendientes.
+
+![Disponibilidad de predicciones y aciertos de los intervalos de la regla por perturbación, patrón y serie](docs/validacion_regla.png)
 
 Para consultar una sustancia en los cuadernos, cambie `METABOLITO`, por ejemplo a `fum` (fumarato), `cit` (citrato) o `atp`. El [inventario de señales](protocolo/resultados/inventario.csv) permite buscar su nombre y protocolo analítico.
 
