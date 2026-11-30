@@ -11,6 +11,7 @@ from .modelos import MOTIVOS
 from .regla import aplicar_reglas, leer
 
 FINAL = "Regla/final"
+CONTROL = "Control/regla_665e4ac"
 ORIGINAL = "Referencia/regla_original"
 FACT = norm.ppf(.95)
 
@@ -21,7 +22,7 @@ def nombre_prueba(fold, tipo):
     return "patrones" if fold.startswith("E") else "serie_con_patrones"
 
 
-def externas(reglas, folds, original):
+def externas(reglas, folds, original, aportes):
     partes = []
     for fold in folds:
         q, pr, mot, sd = leer(fold)
@@ -37,10 +38,11 @@ def externas(reglas, folds, original):
             p = pr[:, j]
             partes.append(q.assign(clave=clave, pred=p, motivo=np.array(MOTIVOS)[mot[:, j]], sd=sd[:, j],
                                    lo90=np.maximum(0, p-r), hi90=p+r))
-        selected = aplicar_reglas(q, pr, mot, sd, sub)
-        selected["metodo_elegido"] = selected.clave
-        selected["clave"] = FINAL
-        partes.append(selected)
+        for nombre, filtros in [(CONTROL, None), (FINAL, aportes[aportes.fold.eq(fold)])]:
+            selected = aplicar_reglas(q, pr, mot, sd, sub, aportes=filtros)
+            selected["metodo_elegido"] = selected.clave
+            selected["clave"] = nombre
+            partes.append(selected)
         ref = original[original.fold.eq(fold)].set_index("evento").loc[q.evento]
         assert np.array_equal(q.objetivo, ref.objetivo) and np.allclose(q.verdad, ref.verdad)
         partes.append(q.assign(clave=ORIGINAL, pred=ref.pred.to_numpy(), motivo=ref.motivo.to_numpy(),

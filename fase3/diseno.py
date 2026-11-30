@@ -8,7 +8,7 @@ import pandas as pd
 from protocolo.datos import PRIV, SEMILLA, leer_matriz
 from protocolo.diseno import elegibilidad
 
-SALIDA = PRIV / "fase3"
+SALIDA = PRIV / "aporte_datos"
 CONFIGS = ("M0", "M1", "M2", "M3", "M4", "M5", "M6")
 MODELOS = ("KNN3", "Lineal", "Bayes", "Iterativo")
 BASE = "Control/Mediana"
@@ -18,6 +18,10 @@ CLAVES = [BASE, *(f"{c}/{m}" for c in CONFIGS for m in MODELOS),
           "M4/KNN3_sin_balance", "M5/KNN3_sin_balance", SENS]
 MIN_N, MIN_G = 10, 5
 NIVEL = .90
+
+# M1 reduce el panel metabólico; M6 agrega proteínas medidas y exige su dominio.
+REFERENCIAS = {f"{alt}/{m}": f"{base}/{m}"
+               for alt, base in [("M1", "M0"), ("M6", "M1")] for m in MODELOS}
 
 
 def entradas():

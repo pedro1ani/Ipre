@@ -13,6 +13,7 @@ from protocolo.datos import PRIV, RAIZ, guardar_json, huella, leer_matriz
 from protocolo.validar import particiones
 from .diseno import CLAVES, SALIDA, SEMILLA, entradas, guardar
 from .experimentos import particion
+from .trazabilidad import FIRMA, VERSION_CONTROL, comparar_decisiones
 from .regla import aplicar_reglas, leer
 
 
@@ -25,7 +26,7 @@ def manifest():
                                    "openpyxl", "threadpoolctl", "matplotlib")}
     env["python"] = platform.python_version()
     dirs = [RAIZ/"fase3", RAIZ/"protocolo", RAIZ/"auditoria"]
-    return dict(fuente_principal="Ishii; Gerosa se evalúa por separado", referencia_git="541dc5653e87751642ebdf45e4e5fe1e76933b19",
+    return dict(fuente_principal="Ishii; Gerosa se evalúa por separado", referencia_git=VERSION_CONTROL, firma_control=huella(FIRMA),
                 semilla=SEMILLA, versiones=env, claves=CLAVES, orden_cultivos=list(m.index), orden_metabolitos=list(m),
                 orden_proteinas=list(p), grupos=g.grupo.to_dict(), series=g.serie_familia.to_dict(),
                 fuentes={str(z.relative_to(RAIZ)): huella(z) for z in raw},
@@ -35,7 +36,10 @@ def manifest():
                 particiones={k: {"train": list(a), "test": list(b),
                                  "archivos": {n: huella(SALIDA/"particiones"/k/n) for n in ["consultas.csv.gz", "pred.npz", "atributos.csv.gz", "dominio.csv.gz"]}}
                              for k, (a, b) in sp.items()},
-                configuracion=dict(min_cultivos=10, min_grupos=5, KNN_vecinos=3, top_por_bloque=3,
+                configuracion=dict(aporte="M1 frente a M0; M6 frente a M1; si la referencia se abstiene, contraste con mediana en esa región. Solo validación interna",
+                                   controles_azar="40 paneles por bloque y objetivo; pares exactamente iguales; 32/40 y sensibilidad 40/40",
+                                   proteinas_comparacion="mismos cultivos y panel metabólico; proteínas medidas",
+                                   min_cultivos=10, min_grupos=5, KNN_vecinos=3, top_por_bloque=3,
                                    penalizacion_OLS="n >= 3*p+1; rango completo", bayes="BayesianRidge sklearn; return_std=True",
                                    iterativo="3 rondas; tol .01; cinco acompañantes como máximo por ecuación; mediana inicial",
                                    KNN="ponderar cada columna estandarizada por 1/sqrt(tamaño de su bloque) en paneles mixtos",
@@ -49,7 +53,9 @@ def manifest():
 def congelar():
     m = manifest()
     for n in ("final_model_rules_internas.csv.gz", "final_imputation_rules.csv", "external_predictions.csv.gz",
-              "reproduccion_control.csv", "final_model_comparison.csv"):
+              "reproduccion_control.csv", "final_model_comparison.csv", "reglas_aporte_internas.csv.gz",
+              "aporte_por_objetivo.csv", "trazabilidad_piloto.csv", "control_tamano_eventos.csv.gz",
+              "control_proteinas_mismos_cultivos.csv.gz"):
         m.setdefault("archivos_congelados", {})[n] = huella(SALIDA/n)
     guardar_json(SALIDA/"configuracion_congelada.json", m)
 
@@ -65,6 +71,24 @@ def comprobar():
             "Cambió el estudio, los datos o el entorno. Repita la validación antes de imputar.")
 
 
+def registrar_atributos(z, plan, completa):
+    """Distinguir el panel elegido de las variables visibles en ese cultivo."""
+    z["atributos_seleccionados"] = ""
+    z["atributos_observados_cultivo"] = ""
+    z["n_proteinas_observadas"] = 0
+    for i, r in z[z.estado.eq("estimacion_con_soporte")].iterrows():
+        cfg, metodo = r.clave.split("/")
+        a = plan.loc[(r.objetivo, cfg)]
+        lista = a.atributos_bayes if metodo == "Bayes" else "|".join(
+            filter(None, [a.metabolitos, a.proteinas]))
+        nombres = [c for c in lista.split("|") if c]
+        med = [c for c in nombres if c not in r.ocultas.split(
+            "|") and pd.notna(completa.at[r.cultivo, c])]
+        z.loc[i, ["atributos_seleccionados", "atributos_observados_cultivo", "n_proteinas_observadas"]] = [
+            lista, "|".join(med), sum(c.startswith("prot:") for c in med)]
+    return z
+
+
 def imputar(procesos):
     comprobar()
     m, p, g = entradas()
@@ -74,32 +98,25 @@ def imputar(procesos):
     tareas = [(k, a, b, True) for k, (a, b) in ext.items() if k.startswith("E")]
     with ProcessPoolExecutor(procesos) as pool:
         list(pool.map(particion, tareas))
-    partes = []
+    aportes = pd.read_csv(SALIDA/"reglas_aporte_internas.csv.gz", float_precision="round_trip")
+    medidas = pd.concat([m, p], axis=1)
+    partes, controles = [], []
     for k, tr, te, _ in tareas:
         q, pred, mot, sd = leer(k, real=True)
-        z = aplicar_reglas(q, pred, mot, sd, reglas[reglas.fold.eq(k)], ausencia)
-        z["atributos_seleccionados"] = ""
-        z["atributos_observados_cultivo"] = ""
-        z["n_proteinas_observadas"] = 0
-        plan = pd.read_csv(SALIDA/"aplicacion"/k/"atributos.csv.gz",
-                           keep_default_na=False).set_index(["objetivo", "config"])
-        completa = pd.concat([m, p], axis=1)
-        for i, r in z[z.estado.eq("estimacion_con_soporte")].iterrows():
-            cfg, metodo = r.clave.split("/")
-            a = plan.loc[(r.objetivo, cfg)]
-            lista = a.atributos_bayes if metodo == "Bayes" else "|".join(
-                filter(None, [a.metabolitos, a.proteinas]))
-            nombres = [c for c in lista.split("|") if c]
-            med = [c for c in nombres if c not in r.ocultas.split(
-                "|") and pd.notna(completa.at[r.cultivo, c])]
-            z.loc[i, ["atributos_seleccionados", "atributos_observados_cultivo", "n_proteinas_observadas"]] = [
-                lista, "|".join(med), sum(c.startswith("prot:") for c in med)]
+        candidatas = reglas[reglas.fold.eq(k)]
+        control = aplicar_reglas(q, pred, mot, sd, candidatas, ausencia)
+        z = aplicar_reglas(q, pred, mot, sd, candidatas, ausencia, aportes[aportes.fold.eq(k)])
+        plan = pd.read_csv(SALIDA/"aplicacion"/k/"atributos.csv.gz", keep_default_na=False)
+        plan = plan.set_index(["objetivo", "config"])
+        controles.append(registrar_atributos(control, plan, medidas))
+        registrar_atributos(z, plan, medidas)
         partes.append(z)
     t = pd.concat(partes, ignore_index=True).sort_values(["cultivo", "objetivo"])
     huecos = m.isna().stack()
     assert len(t) == huecos.sum() and set(zip(t.cultivo, t.objetivo)) == set(huecos[huecos].index)
     acept = t.pred.notna()
     assert np.array_equal(acept, t.lo90.notna() & t.hi90.notna()) and t.loc[acept, "pred"].ge(0).all()
+    comparar_decisiones(pd.concat(controles, ignore_index=True), t)
     guardar(t, "final_imputations.csv")
     guardar(t[~acept], "final_abstentions.csv")
     u = t[["cultivo", "objetivo", "fold", "clave", "estado",

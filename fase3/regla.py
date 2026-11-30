@@ -4,7 +4,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from .diseno import BASE, CLAVES, KNN_BASE, MIN_G, MIN_N, NIVEL, SALIDA
+from .diseno import BASE, CLAVES, KNN_BASE, MIN_G, MIN_N, NIVEL, REFERENCIAS, SALIDA
 from .modelos import MOTIVOS
 
 PRODUCCION = [KNN_BASE, *[c for c in CLAVES if c.startswith(("M0/", "M1/", "M6/")) and c != KNN_BASE], BASE]
@@ -137,9 +137,24 @@ def aprender(fold):
     return t
 
 
-def aplicar_reglas(q, p, rr, sd, reglas, ausencias=None):
-    planes = {k: z.sort_values("orden")
-              for k, z in reglas[reglas.habilitada].groupby(["objetivo", "perfil"])}
+def aplicar_reglas(q, p, rr, sd, reglas, ausencias=None, aportes=None):
+    filtros = {} if aportes is None else {
+        (r.objetivo, r.perfil, r.clave, r.caso): r for r in aportes.itertuples()}
+    candidatas = reglas[reglas.habilitada].copy()
+    candidatas["solo_extension"] = False
+    if aportes is not None:
+        # Una referencia que nunca puede responder no tiene errores con que comparar.
+        # Esta vía necesita evidencia propia contra la mediana y solo se usa sin el KNN fijo.
+        ext = aportes[aportes.habilitada & aportes.caso.eq("extension")].copy()
+        llaves = ["objetivo", "perfil", "clave"]
+        ext = ext.merge(candidatas[llaves], on=llaves, how="left", indicator=True)
+        ext = ext[ext["_merge"].eq("left_only")]
+        ext["solo_extension"] = True
+        preferencia = {c: n for n, c in enumerate(REFERENCIAS)}
+        ext["orden"] = 100 + ext.clave.map(preferencia)
+        candidatas.loc[candidatas.clave.eq(BASE), "orden"] = 1000
+        candidatas = pd.concat([candidatas, ext], ignore_index=True)
+    planes = {k: z.sort_values("orden") for k, z in candidatas.groupby(["objetivo", "perfil"])}
     filas = []
     for i, r in enumerate(q.itertuples(index=False)):
         eleccion = ""
@@ -148,6 +163,7 @@ def aplicar_reglas(q, p, rr, sd, reglas, ausencias=None):
         valor = lo = hi = ds = np.nan
         detalle = []
         perfil_elegido = ""
+        caso_elegido = referencia_elegida = ""
         origen = ausencias.at[r.cultivo, r.objetivo] if ausencias is not None else "enmascarada"
         if origen in ("enmascarada", "not_detected_unspecified"):
             vistos = set()
@@ -157,21 +173,37 @@ def aplicar_reglas(q, p, rr, sd, reglas, ausencias=None):
                     continue
                 for alt in opciones.itertuples():
                     clave = alt.clave
-                    if (clave, alt.radio90) in vistos:
+                    firma = (clave, alt.radio90, perfil if aportes is not None else "")
+                    if firma in vistos:
                         continue
-                    vistos.add((clave, alt.radio90))
+                    vistos.add(firma)
                     j = CLAVES.index(clave)
+                    rad = alt.radio90
+                    caso = ref = ""
+                    if aportes is not None and clave in REFERENCIAS and np.isfinite(p[i, j]):
+                        ref = REFERENCIAS[clave]
+                        caso = "comun" if np.isfinite(p[i, CLAVES.index(ref)]) else "extension"
+                        if alt.solo_extension and (caso != "extension" or
+                                (clave != KNN_BASE and np.isfinite(p[i, CLAVES.index(KNN_BASE)]))):
+                            continue
+                        prueba = filtros.get((r.objetivo, perfil, clave, caso))
+                        if prueba is None or not prueba.habilitada:
+                            motivo = "aporte_" + caso + ":" + (prueba.motivo if prueba else "sin_evidencia")
+                            detalle.append(clave + ":" + motivo)
+                            continue
+                        rad = max(rad, prueba.radio90)
                     if not np.isfinite(p[i, j]):
                         motivo = MOTIVOS[rr[i, j]]
-                    elif not (np.isfinite(r.IQR_train) and r.IQR_train > 0 and np.isfinite(alt.radio90)
-                              and alt.radio90 <= 2*r.IQR_train):
+                    elif not (np.isfinite(r.IQR_train) and r.IQR_train > 0 and np.isfinite(rad)
+                              and rad <= 2*r.IQR_train):
                         motivo = "incertidumbre_supera_2_IQR_o_escala_indefinida"
                     else:
                         eleccion, valor, ds = clave, p[i, j], sd[i, j]
-                        lo, hi = max(0, valor-alt.radio90), valor+alt.radio90
+                        lo, hi = max(0, valor-rad), valor+rad
                         perfil_elegido = perfil
+                        caso_elegido, referencia_elegida = caso, ref
                         estado = "sustitucion_general" if clave == BASE else "estimacion_con_soporte"
-                        motivo = alt.motivo
+                        motivo = "extension_validada_frente_a_mediana" if alt.solo_extension else alt.motivo
                         break
                     detalle.append(clave+":"+motivo)
                 if eleccion:
@@ -179,7 +211,7 @@ def aplicar_reglas(q, p, rr, sd, reglas, ausencias=None):
         else:
             motivo = "ausencia_no_autorizada"
         filas.append((eleccion, estado, motivo, ";".join(detalle),
-                     perfil_elegido, valor, ds, lo, hi, origen))
+                     perfil_elegido, valor, ds, lo, hi, origen, caso_elegido, referencia_elegida))
     ret = pd.DataFrame(filas, columns=["clave", "estado", "motivo", "alternativas_rechazadas", "perfil_regla",
-                                       "pred", "sd", "lo90", "hi90", "ausencia_original"])
+                                       "pred", "sd", "lo90", "hi90", "ausencia_original", "caso_aporte", "referencia_aporte"])
     return pd.concat([q.reset_index(drop=True), ret], axis=1)

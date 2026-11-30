@@ -74,9 +74,49 @@ def nuevos_objetivos(t):
     guardar(figdata, "disponibilidad_mascaras.csv")
 
 
+def resumen_lectura(real, metricas, pares):
+    """Guardar tablas pequeñas que se pueden abrir en GitHub sin datos por cultivo."""
+    from .metricas import CONTROL
+    from .diseno import MODELOS
+
+    referencias = [FINAL, CONTROL, BASE, KNN_BASE]
+    cols = ["prueba", "clave", "eventos", "predicciones", "intervalos90", "grupos_con_pred", "MAE_mM",
+            "RMSE_mM", "sesgo_mM", "cobertura_eventos", "cobertura_empirica90", "amplitud90_mM"]
+    guardar(metricas.loc[metricas.clave.isin(referencias), cols], "resumen/validacion.csv")
+    comp = pares.contraste.isin(["regla_vs_KNN", "regla_vs_mediana"])
+    guardar(pares[comp], "resumen/validacion_pareada.csv")
+    cambios = pd.read_csv(SALIDA/"cambios_frente_control.csv")
+    conteo = cambios.groupby(["estado_control", "estado"]).size().rename("casillas").reset_index()
+    assert conteo.casillas.sum() == len(real)
+    guardar(conteo, "resumen/huecos.csv")
+    tabla = pd.read_csv(SALIDA/"aporte_por_objetivo.csv", low_memory=False)
+    cols = ["prueba", "objetivo", "contraste", "metodo", "casillas_comun", "casillas_solo_alt",
+            "casillas_solo_ref", "grupos_comunes", "delta_MAE_grupos_mM", "IC95_inf_mM", "IC95_sup_mM",
+            "q_BH", "precision", "alcance"]
+    piloto = tabla.objetivo.isin(["pep", "succ"]) & tabla.perfil.eq("todos") & tabla.metodo.isin(MODELOS)
+    guardar(tabla.loc[piloto, cols], "resumen/pilotos.csv")
+    azar = pd.read_csv(SALIDA/"control_tamano_global.csv")
+    guardar(azar, "resumen/tres_predictores.csv")
+    fila = azar[azar.controles_exigidos.eq(32)].iloc[0]
+    fig, ax = plt.subplots(figsize=(7.0, 3.4), layout="constrained")
+    for i, d in enumerate(("E", "S")):
+        a, b = fila["MAE_Spearman_"+d], fila["MAE_control_"+d]
+        ax.plot([a, b], [i, i], color="#a6afba", lw=3, zorder=0)
+        for valor, color, titulo in [(a, "#087274", "Tres por Spearman"), (b, "#a35229", "Tres al azar")]:
+            ax.scatter(valor, i, s=80, color=color, label=titulo if i == 0 else None)
+            ax.annotate(f"{valor:.3f}", (valor, i), xytext=(0, 9), textcoords="offset points", ha="center")
+    ax.set(yticks=[0, 1], yticklabels=["Perturbaciones", "Series"], ylim=(-.45, 1.5), xlim=(0, .35),
+           xlabel="Error absoluto medio por perturbación (mM)")
+    ax.set_title(f"KNN con tres predictores · {int(fila.n):,} mediciones comunes".replace(",", "."))
+    ax.legend(loc="lower left", ncol=2, fontsize=8, frameon=False)
+    fig.savefig(SALIDA/"seleccion_tres.png", dpi=155)
+    plt.close(fig)
+
+
 def figuras(real):
     s = pd.read_csv(SALIDA/"final_model_comparison.csv")
     pares = pd.read_csv(SALIDA/"ablation_paired.csv")
+    resumen_lectura(real, s, pares)
     fig, axes = plt.subplots(1, 2, figsize=(10, 3.8), layout="constrained")
     metodos = ["KNN3", "Bayes", "Iterativo"]
     colores = ["#06696b", "#a64924", "#465799"]
@@ -126,12 +166,20 @@ final_abstentions.csv final_uncertainty.csv matriz_final_mM.csv matriz_observada
 ablation_paired.csv ablation_by_metabolite.csv motivos_validacion.csv nuevos_objetivos.csv incertidumbre_bayes_pareada.csv
 feature_selection_stability.csv.gz atributos_por_entrenamiento.csv.gz reproduccion_control.csv balance_KNN.csv
 sensibilidad_proteinas_ocultas.csv.gz gerosa_entrenamiento_separado.csv disponibilidad_mascaras.csv
-aporte_proteinas.png validacion_regla.png huecos_reales.png""".split()
+aporte_proteinas.png validacion_regla.png huecos_reales.png seleccion_tres.png aporte_por_objetivo.csv reglas_aporte_internas.csv.gz
+control_tamano_eventos.csv.gz control_tamano_global.csv control_tamano_metabolito.csv control_proteinas_mismos_cultivos.csv.gz
+decisiones_control_665e4ac.csv cambios_frente_control.csv trazabilidad_piloto.csv control_665e4ac.json""".split()
 
 
 def empaquetar():
     (SALIDA/"protocolo_imputacion.md").write_bytes((RAIZ/"docs/protocolo_imputacion.md").read_bytes())
+    (SALIDA/"control_665e4ac.json").write_bytes((RAIZ/"docs/control_665e4ac.json").read_bytes())
     archivos = [SALIDA/n for n in ARCHIVOS]
+    for tabla in sorted((SALIDA/"resumen").glob("*.csv")):
+        copia = SALIDA/"docs"/"resultados"/tabla.name
+        copia.parent.mkdir(parents=True, exist_ok=True)
+        copia.write_bytes(tabla.read_bytes())
+        archivos.extend([tabla, copia])
     for folder in ("particiones", "aplicacion"):
         archivos.extend(sorted((SALIDA/folder).glob("*/consultas.csv.gz")))
         archivos.extend(sorted((SALIDA/folder).glob("*/dominio.csv.gz")))
@@ -145,7 +193,7 @@ def empaquetar():
         archivos.append(copia)
     archivos.extend(sorted((SALIDA/"notebooks_ejecutados").glob("0[1-8]_*.ipynb")))
     # Mantener los enlaces relativos de los cuadernos también en el ZIP.
-    for nombre in ("aporte_proteinas.png", "validacion_regla.png"):
+    for nombre in ("aporte_proteinas.png", "validacion_regla.png", "seleccion_tres.png", "protocolo_imputacion.md"):
         copia = SALIDA/"docs"/nombre
         copia.parent.mkdir(exist_ok=True)
         copia.write_bytes((SALIDA/nombre).read_bytes())
@@ -153,7 +201,7 @@ def empaquetar():
     marca = SALIDA/"SHA256SUMS.txt"
     marca.write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(SALIDA).as_posix()}\n"
                              for p in archivos), encoding="utf-8")
-    salida = SALIDA.parent/"IPre_Fase_III_resultados.zip"
+    salida = SALIDA.parent/"IPre_aporte_datos_resultados.zip"
     with zipfile.ZipFile(salida, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for p in [*archivos, marca]:
             z.write(p, p.relative_to(SALIDA))

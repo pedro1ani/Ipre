@@ -9,19 +9,27 @@ from threadpoolctl import threadpool_limits
 from auditoria.verificar import verificar
 from protocolo.datos import preparar
 from protocolo.validar import particiones
+from .aporte import aprender_aportes
+from .comparaciones import aporte_por_objetivo
+from .controles_panel import controles_panel
+from .trazabilidad import piloto, verificar_particiones
 from .aplicacion import congelar, imputar
 from .controles import aporte_distancia, control_original, sensibilidad_proteinas
-from .diseno import SALIDA, entradas, guardar
+from .diseno import entradas, guardar
 from .experimentos import particion
 from .informe import atributos, empaquetar, figuras, nuevos_objetivos, resumir_reglas
 from .metricas import contrastes, externas, metricas
 from .regla import aprender
 
 
-def cerrar_estudio(m, p, meta, splits, folds, reglas, control, procesos):
+def cerrar_estudio(m, p, meta, splits, folds, reglas, aportes, control, procesos):
+    verificar_particiones()
     resumir_reglas(reglas)
     orig = control_original(control, splits, procesos)
-    t = externas(reglas, folds, orig)
+    t = externas(reglas, folds, orig, aportes)
+    piloto(t)
+    azar, mismas = controles_panel(folds, procesos)
+    aporte_por_objetivo(t, azar, mismas)
     metricas(t)
     contrastes(t)
     nuevos_objetivos(t)
@@ -41,8 +49,10 @@ def estudiar(procesos, control):
         for k, n in pool.map(particion, [(k, a, b, False) for k, (a, b) in splits.items()]):
             print(f"{k}: {n} máscaras", flush=True)
         reglas = pd.concat(pool.map(aprender, [*folds, "F"]), ignore_index=True)
+        aportes = pd.concat(pool.map(aprender_aportes, [*folds, "F"]), ignore_index=True)
+    guardar(aportes, "reglas_aporte_internas.csv.gz")
     guardar(reglas, "final_model_rules_internas.csv.gz")
-    cerrar_estudio(m, p, meta, splits, folds, reglas, control, procesos)
+    cerrar_estudio(m, p, meta, splits, folds, reglas, aportes, control, procesos)
 
 
 def main():
