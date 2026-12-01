@@ -1,0 +1,12 @@
+fuente,tipo,series,observados,registros
+ISHII2007,ARNm,595,3315,3315
+ISHII2007,extracellular,8,264,264
+ISHII2007,flujo_absoluto,43,1214,1247
+ISHII2007,flujo_relativo,43,1340,1419
+ISHII2007,intercambio,7,223,231
+ISHII2007,intracellular,579,4813,19686
+ISHII2007,proteina,402,1917,2278
+ISHII2007,tasa,9,279,288
+MMC2,fisiologia,6,32,32
+MMC2,flujo,35,280,280
+MMC2,intracellular,43,342,344

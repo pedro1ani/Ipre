@@ -1,0 +1,140 @@
+ruta_en_a52ffed,accion,justificacion
+.github/workflows/figuras-presentacion.yml,eliminar,Automatización de fases anteriores; se reemplaza por pruebas de integración.
+.github/workflows/verificar-fase1.yml,eliminar,Automatización de fases anteriores; se reemplaza por pruebas de integración.
+.gitignore,conservar,Exclusiones locales del entorno.
+01_auditoria_preparacion.ipynb,eliminar,Etapas dispersas sustituidas por un solo ejemplo de preparación.
+README.md,modificar,Documenta o permite ejecutar la matriz y su preprocesamiento.
+auditoria/README.md,eliminar,"Exportación redundante de SQLite, documentación o programa de la ejecución anterior."
+auditoria/conversiones.csv,eliminar,"Exportación redundante de SQLite, documentación o programa de la ejecución anterior."
+auditoria/homologacion_maestra.csv,conservar,"Curación de identidad, técnica y compartimento por fila."
+auditoria/integridad.sha256,eliminar,"Exportación redundante de SQLite, documentación o programa de la ejecución anterior."
+auditoria/mediciones_auditadas.csv,eliminar,"Exportación redundante de SQLite, documentación o programa de la ejecución anterior."
+auditoria/metadatos.csv,conservar,Diseño experimental y evidencia de procedencia.
+auditoria/verificar.py,eliminar,"Exportación redundante de SQLite, documentación o programa de la ejecución anterior."
+data/ISHII2007_mM.csv,eliminar,"Exportación redundante de SQLite, documentación o programa de la ejecución anterior."
+data/MMC2_mM.csv,eliminar,"Exportación redundante de SQLite, documentación o programa de la ejecución anterior."
+data/MMC3_mM.csv,eliminar,"Exportación redundante de SQLite, documentación o programa de la ejecución anterior."
+data/concentraciones_mM.db,conservar,"Fuente SQLite primaria de concentraciones, ausencia y conversión."
+data/conversion_factors.csv,eliminar,"Exportación redundante de SQLite, documentación o programa de la ejecución anterior."
+data/factor_evidence.txt,conservar,Justificación documental del volumen intracelular.
+data/samples_ishii.csv,eliminar,"Exportación redundante de SQLite, documentación o programa de la ejecución anterior."
+data/summary.csv,eliminar,"Exportación redundante de SQLite, documentación o programa de la ejecución anterior."
+docs/aporte_proteinas.png,eliminar,"Descripción, gráficos y resultados del panel previo."
+docs/control_665e4ac.json,eliminar,"Descripción, gráficos y resultados del panel previo."
+docs/huecos_reales.png,eliminar,"Descripción, gráficos y resultados del panel previo."
+docs/panel_ishii.png,eliminar,"Descripción, gráficos y resultados del panel previo."
+docs/protocolo_imputacion.md,eliminar,"Descripción, gráficos y resultados del panel previo."
+docs/resultados/aporte_proteinas.csv,eliminar,"Descripción, gráficos y resultados del panel previo."
+docs/resultados/huecos.csv,eliminar,"Descripción, gráficos y resultados del panel previo."
+docs/resultados/pilotos.csv,eliminar,"Descripción, gráficos y resultados del panel previo."
+docs/resultados/tres_predictores.csv,eliminar,"Descripción, gráficos y resultados del panel previo."
+docs/resultados/validacion.csv,eliminar,"Descripción, gráficos y resultados del panel previo."
+docs/resultados/validacion_pareada.csv,eliminar,"Descripción, gráficos y resultados del panel previo."
+docs/seleccion_tres.png,eliminar,"Descripción, gráficos y resultados del panel previo."
+docs/validacion_regla.png,eliminar,"Descripción, gráficos y resultados del panel previo."
+estudios_complementarios/README.md,eliminar,Pares y tasas derivados; se retienen fuentes primarias.
+estudios_complementarios/pares_de_red.csv,eliminar,Pares y tasas derivados; se retienen fuentes primarias.
+estudios_complementarios/tasas_documentadas.csv,eliminar,Pares y tasas derivados; se retienen fuentes primarias.
+fase1/README.md,eliminar,Experimentos Spearman y controles sobre otro panel.
+fase1/__init__.py,eliminar,Experimentos Spearman y controles sobre otro panel.
+fase1/__main__.py,eliminar,Experimentos Spearman y controles sobre otro panel.
+fase1/asociaciones.py,eliminar,Experimentos Spearman y controles sobre otro panel.
+fase1/atributos.py,eliminar,Experimentos Spearman y controles sobre otro panel.
+fase1/baseline.py,eliminar,Experimentos Spearman y controles sobre otro panel.
+fase1/comparar.py,eliminar,Experimentos Spearman y controles sobre otro panel.
+fase1/control_reglas.py,eliminar,Experimentos Spearman y controles sobre otro panel.
+fase1/entregar.py,eliminar,Experimentos Spearman y controles sobre otro panel.
+fase1/informe.py,eliminar,Experimentos Spearman y controles sobre otro panel.
+fase1/modelos.py,eliminar,Experimentos Spearman y controles sobre otro panel.
+fase1/resultados/efecto_pareado_global.csv,eliminar,Experimentos Spearman y controles sobre otro panel.
+fase1/resultados/error_pareado.png,eliminar,Experimentos Spearman y controles sobre otro panel.
+fase1/resultados/metricas_globales.csv,eliminar,Experimentos Spearman y controles sobre otro panel.
+fase2/README.md,eliminar,Factibilidad y ajustes proteína-metabolito del flujo retirado.
+fase2/__init__.py,eliminar,Factibilidad y ajustes proteína-metabolito del flujo retirado.
+fase2/__main__.py,eliminar,Factibilidad y ajustes proteína-metabolito del flujo retirado.
+fase2/datos.py,eliminar,Factibilidad y ajustes proteína-metabolito del flujo retirado.
+fase2/efecto_global.png,eliminar,Factibilidad y ajustes proteína-metabolito del flujo retirado.
+fase2/factibilidad.py,eliminar,"Contraste de rangos, permutaciones y reglas de factibilidad descartadas."
+fase2/informe.py,eliminar,Factibilidad y ajustes proteína-metabolito del flujo retirado.
+fase2/paneles.py,eliminar,Factibilidad y ajustes proteína-metabolito del flujo retirado.
+fase2/red.py,eliminar,Factibilidad y ajustes proteína-metabolito del flujo retirado.
+fase2/regresion.py,eliminar,Factibilidad y ajustes proteína-metabolito del flujo retirado.
+fase2/validacion.py,eliminar,Factibilidad y ajustes proteína-metabolito del flujo retirado.
+fase3/__init__.py,eliminar,"Selección, intervalos y aplicación dependientes de reglas previas."
+fase3/__main__.py,eliminar,"Selección, intervalos y aplicación dependientes de reglas previas."
+fase3/aplicacion.py,eliminar,"Selección, intervalos y aplicación dependientes de reglas previas."
+fase3/aporte.py,eliminar,"Selección, intervalos y aplicación dependientes de reglas previas."
+fase3/comparaciones.py,eliminar,"Selección, intervalos y aplicación dependientes de reglas previas."
+fase3/controles.py,eliminar,"Selección, intervalos y aplicación dependientes de reglas previas."
+fase3/controles_panel.py,eliminar,"Selección, intervalos y aplicación dependientes de reglas previas."
+fase3/diseno.py,eliminar,"Selección, intervalos y aplicación dependientes de reglas previas."
+fase3/experimentos.py,eliminar,"Selección, intervalos y aplicación dependientes de reglas previas."
+fase3/informe.py,eliminar,"Selección, intervalos y aplicación dependientes de reglas previas."
+fase3/metricas.py,eliminar,"Selección, intervalos y aplicación dependientes de reglas previas."
+fase3/modelos.py,eliminar,"Selección, intervalos y aplicación dependientes de reglas previas."
+fase3/regla.py,eliminar,"Selección, intervalos y aplicación dependientes de reglas previas."
+fase3/trazabilidad.py,eliminar,"Selección, intervalos y aplicación dependientes de reglas previas."
+graficos_presentacion.py,eliminar,"Exportación redundante de SQLite, documentación o programa de la ejecución anterior."
+notebooks/01_auditoria.ipynb,eliminar,Etapas dispersas sustituidas por un solo ejemplo de preparación.
+notebooks/02_spearman.ipynb,eliminar,Etapas dispersas sustituidas por un solo ejemplo de preparación.
+notebooks/03_feature_selection.ipynb,eliminar,Etapas dispersas sustituidas por un solo ejemplo de preparación.
+notebooks/04_multiomics.ipynb,eliminar,Etapas dispersas sustituidas por un solo ejemplo de preparación.
+notebooks/05_regressions.ipynb,eliminar,Etapas dispersas sustituidas por un solo ejemplo de preparación.
+notebooks/06_feasibility.ipynb,eliminar,Etapas dispersas sustituidas por un solo ejemplo de preparación.
+notebooks/07_imputation.ipynb,eliminar,Etapas dispersas sustituidas por un solo ejemplo de preparación.
+notebooks/08_validation.ipynb,eliminar,Etapas dispersas sustituidas por un solo ejemplo de preparación.
+notebooks/README.md,eliminar,Etapas dispersas sustituidas por un solo ejemplo de preparación.
+protocolo/METODO.md,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/__init__.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/aplicar.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/comparacion.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/datos.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/diseno.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/distribuciones.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/ensayos.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/estrategias.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/figuras.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/fisiologia.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/fuentes.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/graficos_resumen.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/informe.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/intervalos.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/modelos.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/proteinas.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/regla.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/resultados/MMC2_pareado.csv,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/resultados/README.md,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/resultados/aplicacion_por_objetivo.csv,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/resultados/auxiliares_pareados.csv,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/resultados/convergencia.csv,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/resultados/decisiones.csv,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/resultados/descriptivos.csv,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/resultados/ejecucion.json,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/resultados/figuras/cobertura_intervalos.png,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/resultados/figuras/error_metodos.png,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/resultados/figuras/panel_ishii.png,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/resultados/intervalos.csv,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/resultados/inventario.csv,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/resultados/mascaras_resumen.csv,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/resultados/metricas.csv,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/resultados/por_objetivo.csv,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/resultados/umbrales.csv,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/revision.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+protocolo/validar.py,eliminar,"Primer flujo de preparación, validación y sus resultados; cambian la matriz y la escala."
+requirements.txt,modificar,Documenta o permite ejecutar la matriz y su preprocesamiento.
+sources/Gerosa_methods.pdf,conservar,"Fuente experimental, metadatos o evidencia de unidades/identidad; conservar sin cambios."
+sources/Ishii_methods.pdf,conservar,"Fuente experimental, metadatos o evidencia de unidades/identidad; conservar sin cambios."
+sources/ecoli_auditada_v3.db,conservar,"Fuente experimental, metadatos o evidencia de unidades/identidad; conservar sin cambios."
+sources/ishii.xlsx,conservar,"Fuente experimental, metadatos o evidencia de unidades/identidad; conservar sin cambios."
+sources/mmc2.xlsx,conservar,"Fuente experimental, metadatos o evidencia de unidades/identidad; conservar sin cambios."
+sources/mmc3.xlsx,conservar,"Fuente experimental, metadatos o evidencia de unidades/identidad; conservar sin cambios."
+sources/mmc4.xlsx,conservar,"Fuente experimental, metadatos o evidencia de unidades/identidad; conservar sin cambios."
+tests/test_aporte_datos.py,eliminar,Prueba de interfaces o salidas del flujo retirado.
+tests/test_fase1.py,eliminar,Prueba de interfaces o salidas del flujo retirado.
+tests/test_fase2.py,eliminar,Prueba de interfaces o salidas del flujo retirado.
+tests/test_fase3.py,eliminar,Prueba de interfaces o salidas del flujo retirado.
+tests/test_fuentes.py,eliminar,Prueba de interfaces o salidas del flujo retirado.
+tests/test_graficos_presentacion.py,eliminar,Prueba de interfaces o salidas del flujo retirado.
+tests/test_proteinas.py,eliminar,Prueba de interfaces o salidas del flujo retirado.
+tests/test_protocolo.py,eliminar,Prueba de interfaces o salidas del flujo retirado.
+tests/test_revision.py,eliminar,Prueba de interfaces o salidas del flujo retirado.

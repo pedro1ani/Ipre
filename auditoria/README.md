@@ -1,23 +1,12 @@
-# Origen de las concentraciones
+# Alcance y decisiones
 
-Cada posición del registro representa una señal, un cultivo o condición y una celda de la fuente. Incluye las posiciones para las que el laboratorio dejó un blanco. El identificador `measurement_uid` permite seguir la misma posición en las dos bases y en el CSV. La columna `analyte_id` identifica la señal analítica y `sample_key` el cultivo o condición.
+[Inventario por ruta](archivos.csv): disposición de cada archivo rastreado en `a52ffedaec5595bb1a1472b5f2877a465e5f5e6b`. Las mediciones originales, libros, fuentes metodológicas y dos bases SQLite conservan su contenido. Las copias CSV de mediciones y conversiones pueden reproducirse desde SQL. Las dos tablas curadas aportan identidad y diseño no deducibles de un nombre. La preparación actual sustituye lecturas repartidas entre protocolo y fases 1–3. Se retiran umbrales, figuras, reglas, pruebas y ejecuciones ligados al panel anterior. El contraste Mann–Whitney, sus permutaciones y las decisiones que dependían de él se retiran sin sustituto. Git conserva el punto de referencia anterior.
 
-| Recurso | Contenido y uso |
-| --- | --- |
-| [Base de trabajo en mM](../data/concentraciones_mM.db) | La tabla `metabolite_measurements_mM` contiene 20.483 posiciones. Las vistas `intracellular_mM` y `extracellular_mM` reúnen 20.219 y 264. La tabla `conversion_factors` documenta el volumen de conversión. La base conserva el valor y unidad originales, la fuente y el valor en mM. |
-| [Base experimental auditada](../sources/ecoli_auditada_v3.db) | La vista `audit_measurements_readable` reúne 22.761 posiciones de metabolitos y proteínas. `audit_analytes` identifica analitos, `audit_sources` identifica fuentes y `audit_reason_codes` explica estados de ausencia. Las tablas de corridas, proteínas, condiciones, fisiología y reacciones aportan datos complementarios. |
-| [Mediciones auditadas](mediciones_auditadas.csv) | Entrada del protocolo con las 20.483 posiciones de metabolitos de Ishii, MMC2 y MMC3. Registra valores originales y convertidos, motivo del blanco, incertidumbre publicada, hoja y coordenada. Los campos de panel del inventario de origen se conservan por trazabilidad. La selección vigente se calcula en [datos.py](../protocolo/datos.py). |
-| [Homologación maestra](homologacion_maestra.csv) | Identidad, fila, compartimento, protocolo, correspondencia química y justificación. Contiene registros de señales y entradas documentales del modelo de Gerosa. |
-| [Metadatos](metadatos.csv) | Estudio, cultivo, perturbación, tasa de dilución, serie de medición y pertenencia a la cohorte. Identifica también controles y registros agregados. |
-| [Conversiones](conversiones.csv) | Unidades, factor aplicado a cada fuente, evidencia y limitaciones. Los archivos de [data](../data/) conservan además las exportaciones por estudio. |
+La selección Spearman, la comparación predictiva entre fuentes y la validación de intervalos son trabajos posteriores. Los controles reutilizables son mediana (sin predictores), KNN (distancias) e iterativo con regresión Bayesian Ridge. No se heredan puntuaciones, umbrales de aceptación ni una elección automática de método. No se presentan predicciones nuevas de huecos reales. Los nueve notebooks se concentran en una sola entrada que llama a módulos Python.
 
-La preparación lee los tres CSV de mediciones, identidades y metadatos. Coteja cada posición de concentración utilizada con su celda de Excel. Lee directamente la base experimental para la fisiología, las proteínas y sus corridas. La base de trabajo permite consultar el conjunto completo en mM y cotejarlo antes de preparar las matrices. El ajuste de los modelos usa estas matrices. Las imputaciones se escriben en un directorio de salida independiente.
+## Cobertura de fuentes
 
-Para auditar el contenido desde la raíz del repositorio:
-
-```bash
-python -m auditoria.verificar
-sha256sum -c auditoria/integridad.sha256
-```
-
-El primer comando abre ambas bases en modo de lectura y compara identificadores, etiquetas de ausencia, coordenadas, valores, incertidumbres y factores de conversión. El segundo comprueba los bytes de los ocho archivos de trabajo, las siete fuentes y las cuatro tablas documentales. El [cuaderno de procedencia de las tablas](https://github.com/pedro1ani/Ipre/blob/793cba71d181ae1ba4748e39652bf098efc71db7/historico/01_auditoria_preparacion.ipynb) conserva las decisiones por fila y su exportación.
+- SQLite de concentraciones conserva incluso MMC3. La matriz transversal utiliza todos los identificadores del ensayo de metabolómica Ishii (34, incluidos cuatro WT de otras diluciones) y las ocho condiciones estacionarias independientes de MMC2. Las referencias solo transcriptómicas fuera de ese universo no aumentan el número de cultivos metabolómicos.
+- MMC3 contiene tiempos y mallas diferentes por ensayo, réplicas y reporteros GFP. No se emparejan con cultivos transversales ni se consideran mediciones de proteína. MMC4 contiene anotaciones de reacción y de identidad, no abundancias proteicas por cultivo. Las tablas de regulación, órdenes cinéticos, termodinámica y actividades inferidas son resultados de modelos o anotaciones, no concentraciones directamente observadas. Ver inventario exhaustivo de tablas de ambas bases en resultados/tablas_sql.csv.
+- Para Ishii, la base auxiliar documenta proteínas por corrida y el libro completa ARNm, tasas y flujos. Las hojas normalizadas y los subconjuntos derivados no se vuelven a contar. Los flujos absolutos de final fluxes y relativos de fluxes son estimaciones relacionadas: se identifican aparte y no deben tratarse como observaciones independientes. Las concentraciones extracelulares se conservan separadas de las intracelulares.
+- Las 20 homologaciones son nominales y documentadas. El diccionario conserva técnica cuando fue registrada; si falta, no se infiere. Ninguna reacción, reportero o coeficiente sustituye una abundancia proteica. Convertir unidades no demuestra equivalencia entre plataformas. Cada muestra mantiene su fuente, sustrato, régimen y grupo. No se enlazan dos muestras a través de su metabolito.
