@@ -14,3 +14,7 @@ venv/
 /resultados/diccionario.csv
 /resultados/muestras.csv
 /resultados/parametros_descriptivos.csv
+/resultados/estudio/*.csv.gz
+/resultados/estudio/*.npz
+/resultados/estudio/condiciones.csv
+/resultados/estudio/residuos.png

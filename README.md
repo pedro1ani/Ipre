@@ -1,6 +1,6 @@
 # IPre · Matriz multiómica de *E. coli*
 
-¿Qué información estaba disponible en el mismo cultivo cuando se midió un metabolito? El repositorio construye la matriz para estudiar si esa información ayuda a predecir una concentración faltante. **El resultado actual es la matriz y su preprocesamiento**. La selección de predictores y la imputación de huecos reales corresponden a la fase posterior.
+¿Qué información estaba disponible en el mismo cultivo cuando se midió un metabolito? El repositorio construye la matriz para estudiar si esa información ayuda a predecir una concentración faltante. **El proyecto integra las fuentes, estudia asociaciones y evalúa reglas de imputación sobre mediciones conocidas.** Los huecos experimentales permanecen intactos.
 
 [Cuaderno principal](notebooks/analisis.ipynb) · [Auditoría y decisiones por archivo](auditoria/README.md) · [Resúmenes de disponibilidad](resultados/)
 
@@ -43,3 +43,12 @@ Desde la raíz, con Python 3.12 o 3.13:
 - ipre/referencias.py: mediana, KNN (3 vecinos) e iterativo con Bayesian Ridge como controles para la comparación futura.
 - ipre/__main__.py: genera matrices, máscaras, parámetros, inventarios y figuras. El manifiesto de ejecución registra versiones y huellas de las entradas.
 - notebooks/analisis.ipynb: único recorrido interactivo; reutiliza los módulos del proyecto.
+
+
+## Estudiar predictores y validar modelos
+
+[Protocolo y diagrama de decisión](METODO.md) · [Métricas globales](resultados/estudio/global.csv) · [Decisión por objetivo](resultados/estudio/decision_por_objetivo.csv) · [Resultados interpretados](resultados/estudio/README.md)
+
+    python -m ipre.estudio
+
+El estudio se reconstruye desde las fuentes y escribe en resultados/estudio/. El detalle por cultivo, las matrices de Spearman y los residuos se generan localmente. El cuaderno permite leer los resultados sin repetir el entrenamiento.
