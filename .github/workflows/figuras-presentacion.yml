@@ -1,0 +1,37 @@
+name: Figuras de la presentación
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/figuras-presentacion.yml'
+      - 'graficos_presentacion.py'
+      - 'protocolo/graficos_resumen.py'
+      - 'protocolo/resultados/inventario.csv'
+      - 'docs/resultados/*.csv'
+      - 'tests/test_graficos_presentacion.py'
+      - 'requirements.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  figuras:
+    runs-on: ubuntu-latest
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -c requirements.txt numpy pandas matplotlib
+      - run: python -m unittest discover -s tests -p test_graficos_presentacion.py
+      - run: python -m graficos_presentacion --destino "${{ runner.temp }}/figuras"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: figuras-presentacion
+          path: ${{ runner.temp }}/figuras/*.png
+          if-no-files-found: error

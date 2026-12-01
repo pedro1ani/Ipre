@@ -8,6 +8,8 @@ El [cuaderno 07](notebooks/07_imputation.ipynb) presenta los experimentos sobre 
 
 La matriz principal reúne **30 cultivos de Ishii, 25 grupos de perturbación y 135 señales metabólicas**: 3.402 concentraciones observadas y 648 ausencias. Se dispone además de 67 columnas de proteínas candidatas; cuáles pueden utilizarse depende de su cobertura emparejada con cada objetivo dentro del entrenamiento. La unidad experimental es el cultivo. Una proteína añade una variable a esa fila, no una observación independiente.
 
+![Selección de señales de Ishii desde el inventario analítico hasta el panel incluido](docs/panel_ishii.png)
+
 Las concentraciones se conservan en **mM**. El escalamiento que requieren los modelos se ajusta solo con el entrenamiento, sin logaritmos ni cocientes respecto de Gerosa. La [base SQLite](data/concentraciones_mM.db), las [fuentes](sources/) y la [auditoría](auditoria/) conservan la identidad analítica, el protocolo y la celda original. Una señal de Ishii puede ser predictiva dentro de ese estudio sin que exista una homologación química inequívoca con Gerosa. Las ocho condiciones de MMC2 se reservan para estudiar por separado el aporte de **más cultivos**; no intervienen en los resultados siguientes.
 
 ## Preguntas y comparaciones
@@ -38,6 +40,10 @@ La métrica principal es el **MAE en mM sobre casillas comunes**. Se informan ad
 
 **Proteínas.** En el análisis que reúne todos los perfiles de visibilidad, siete combinaciones objetivo–método mostraron una reducción de error respaldada al apartar series y ninguna al apartar perturbaciones. Al igualar los cultivos admisibles en ambos entrenamientos quedaron cinco y cero, respectivamente. Los [pilotos de PEP y succinato](docs/resultados/pilotos.csv) permiten examinar por separado la magnitud del cambio, los grupos que lo respaldan y la cobertura que se pierde.
 
+La figura muestra el cambio agregado de MAE al añadir proteínas al panel metabólico. Un valor negativo indica menor error. Las barras horizontales representan intervalos de confianza del 95 % por perturbación.
+
+![Cambio de MAE al añadir proteínas para KNN, Bayesian Ridge e imputación iterativa](docs/aporte_proteinas.png)
+
 **Regla frente a referencias fijas.** Cada fila compara los métodos en su propia intersección de casillas. Los MAE son promedios por casilla, en mM:
 
 | Diseño externo | Comparador | Casillas comunes | MAE regla | MAE comparador |
@@ -53,6 +59,8 @@ La regla reduce el error frente a la mediana al apartar perturbaciones, pero **n
 
 **Aplicación a Ishii.** De los 648 huecos, **93** recibieron estimaciones basadas en mediciones del cultivo, **63** recibieron la mediana del entrenamiento y **492** quedaron pendientes. Ninguna de las 93 estimaciones específicas utilizó proteínas. Las 3.402 mediciones originales permanecen intactas. Los errores anteriores se conocen para mediciones enmascaradas, no para los huecos reales. Como los bloques de Ishii ya se han analizado, una serie o cohorte nueva sería la confirmación independiente.
 
+![Huecos reales de Ishii por decisión final de la regla](docs/huecos_reales.png)
+
 ## Organización y reproducción
 
 | Componente | Contenido |
@@ -62,12 +70,27 @@ La regla reduce el error frente a la mediana al apartar perturbaciones, pero **n
 | [Aporte interno](fase3/aporte.py), [comparaciones externas](fase3/comparaciones.py) y [aplicación](fase3/aplicacion.py) | Evidencia que habilita cada alternativa, evaluación pareada y decisión sobre las ausencias reales. |
 | [Cuadernos](notebooks/README.md) y [resultados públicos](docs/resultados/) | El 07 explica los contrastes; el 08 conecta validación, incertidumbre y aplicación. Los cuadernos 01–06 documentan auditoría, asociaciones, selección, integración proteica, regresiones y factibilidad. |
 
+### Figuras de la presentación
+
+Con las dependencias de `requirements.txt` instaladas, este comando dibuja los cinco PNG en `docs/` desde el [inventario de señales de Ishii](protocolo/resultados/inventario.csv) y las [tablas de resultados](docs/resultados/). Funciona en un clon limpio y tarda unos segundos.
+
+```bash
+python -m graficos_presentacion
+```
+
+El [flujo de GitHub Actions](https://github.com/pedro1ani/Ipre/actions/workflows/figuras-presentacion.yml) también genera las cinco imágenes y las reúne en la descarga `figuras-presentacion`. Se puede ejecutar manualmente y se activa cuando cambian las tablas o el código de las figuras.
+
+### Ejecución del estudio
+
 Desde la raíz del repositorio, con Python **3.12.14** y las dependencias fijadas:
 
 ```bash
 python -m pip install -r requirements.txt
 python -m fase3 estudiar
 python -m fase3 imputar
+python -m graficos_presentacion --estudio salida_protocolo/aporte_datos
 ```
 
 `estudiar` reconstruye las matrices, verifica el control reproducible y guarda particiones, predicciones y reglas. `imputar` comprueba las firmas del estudio antes de aplicar esas reglas. En `salida_protocolo/aporte_datos/`, **`aporte_por_objetivo.csv`** responde qué información aportó en cada contraste; **`trazabilidad_piloto.csv`** enlaza la medición original con la predicción externa; y **`final_imputations.csv`** registra método, soporte, motivo e intervalo de cada hueco. Las matrices observada y final se conservan por separado. El paquete completo se genera en `salida_protocolo/IPre_aporte_datos_resultados.zip`.
+
+El último comando actualiza las figuras de `docs/` y sus tablas de origen con esa ejecución. Para guardarlas aparte, añade `--destino ruta/a/las/figuras`. La gráfica de validación muestra las cuatro combinaciones de partición y patrón de ausencia. En el escenario de serie con patrón, la regla respondió en 205 de 1.455 intentos (14,1 %) y la cobertura empírica de los intervalos emitidos fue 83,5 %.
