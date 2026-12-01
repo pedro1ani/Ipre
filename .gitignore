@@ -18,3 +18,7 @@ venv/
 /resultados/estudio/*.npz
 /resultados/estudio/condiciones.csv
 /resultados/estudio/residuos.png
+/resultados/final/*.gz
+/resultados/final/*.npz
+/resultados/final/*.png
+/resultados/final/insumos.json

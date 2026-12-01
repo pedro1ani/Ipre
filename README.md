@@ -1,6 +1,6 @@
 # IPre · Matriz multiómica de *E. coli*
 
-¿Qué información estaba disponible en el mismo cultivo cuando se midió un metabolito? El repositorio construye la matriz para estudiar si esa información ayuda a predecir una concentración faltante. **El proyecto integra las fuentes, estudia asociaciones y evalúa reglas de imputación sobre mediciones conocidas.** Los huecos experimentales permanecen intactos.
+¿Qué información estaba disponible en el mismo cultivo cuando se midió un metabolito? El repositorio construye la matriz para estudiar si esa información ayuda a predecir una concentración faltante. **El proyecto integra las fuentes, estudia asociaciones y evalúa reglas de imputación sobre mediciones conocidas.** Las mediciones originales se conservan intactas. Una matriz separada contiene las imputaciones autorizadas.
 
 [Cuaderno principal](notebooks/analisis.ipynb) · [Auditoría y decisiones por archivo](auditoria/README.md) · [Resúmenes de disponibilidad](resultados/)
 
@@ -52,3 +52,8 @@ Desde la raíz, con Python 3.12 o 3.13:
     python -m ipre.estudio
 
 El estudio se reconstruye desde las fuentes y escribe en resultados/estudio/. El detalle por cultivo, las matrices de Spearman y los residuos se generan localmente. El cuaderno permite leer los resultados sin repetir el entrenamiento.
+
+
+## Aplicar el catálogo a los huecos reales
+
+Después de ejecutar la preparación y el estudio, ejecutar **python -m ipre.completar**. [Resultados, comparación pre/post y límites del bloque 7](resultados/final/README.md) · [Cobertura por metabolito](resultados/final/cobertura.csv). La copia final distingue mediciones, estimaciones específicas y sustituciones generales.
