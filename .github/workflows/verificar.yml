@@ -1,15 +1,23 @@
-name: Matriz y transformaciones
+name: Verificar el protocolo de imputación
 on: [push, pull_request]
 permissions:
   contents: read
 jobs:
-  pruebas:
+  reproducir:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MPLBACKEND: Agg
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install -r requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - name: Ejecutar el notebook desde un checkout limpio
+        run: jupyter execute notebooks/analisis.ipynb --timeout=1800
       - run: python -m unittest discover -s tests
-      - run: python -m ipre
+      - name: Verificar la reproducibilidad de las decisiones y la integridad de las fuentes
+        run: git diff --exit-code -- data/ sources/ resultados/final/cobertura.csv resultados/final/resumen.csv resultados/estudio/decision_por_objetivo.csv

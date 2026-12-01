@@ -31,3 +31,18 @@ class Integracion(unittest.TestCase):
         pd.testing.assert_frame_equal(e.parametros, ajustar()[0].parametros)
         with self.assertRaises(ValueError):
             preparar_particion(x, [0, 1, 2], [2], mask)
+
+    def test_integridad_sqlite_y_homologacion(self):
+        import hashlib
+        from ipre.matriz import AUX, BD, conexion
+
+        for ruta, esperada in [
+            (BD, "cf859e4fac1eedcec031b4b9b3d0fc5c8a3a838a4e178135ce64e3cb9173268b"),
+            (AUX, "d262b53ab0e03cd81a982d045b61df92e71fdf63ff366ba503c1bcb554f4eaae"),
+        ]:
+            self.assertEqual(hashlib.sha256(ruta.read_bytes()).hexdigest(), esperada)
+            with conexion(ruta) as db:
+                self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+        t, _, pares = datos()
+        compartidas = t.groupby("serie_modelo").fuente.nunique().loc[lambda x: x > 1]
+        self.assertEqual(set(compartidas.index), set("comun:" + pares.metabolito))

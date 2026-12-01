@@ -34,3 +34,43 @@ class AplicacionReal(unittest.TestCase):
         self.assertAlmostEqual(post["media"],2.)
         self.assertAlmostEqual(pre["varianza"],8.)
         self.assertAlmostEqual(post["varianza"],4.)
+
+    def test_sensibilidad_retiro_solo_marcadas(self):
+        from ipre.comparar_final import sensibilidad_extremos
+
+        imp = self.log.assign(fuera_del_rango_Ishii=True)
+        antes = self.final.copy()
+        tabla = sensibilidad_extremos(self.original, self.final, imp).set_index("etapa")
+        self.assertEqual(tabla.at["post_todas", "n"], 3)
+        self.assertEqual(tabla.at["post_sin_marcadas", "n"], 2)
+        pd.testing.assert_frame_equal(self.final, antes)
+        with self.assertRaises(ValueError):
+            sensibilidad_extremos(self.original, self.final, imp.assign(muestra="a"))
+
+    def test_registros_reconstruidos(self):
+        """El contrato de los artefactos se comprueba tras ejecutar el notebook en CI."""
+        from ipre.matriz import RAIZ
+
+        salida = RAIZ / "resultados"
+        destino = salida / "final"
+        if not (destino / "sensibilidad.csv").is_file():
+            self.skipTest("Requiere ejecutar las tres etapas en un checkout limpio")
+        def matriz(ruta):
+            return pd.read_csv(ruta, index_col=0, float_precision="round_trip")
+        antes = matriz(salida / "matriz_comparable.csv.gz")
+        despues = matriz(destino / "matriz_final.csv.gz")
+        log = pd.read_csv(destino / "imputaciones.csv.gz")
+        comparar = pd.concat([log, pd.read_csv(destino / "abstenciones.csv.gz")], ignore_index=True)
+        comprobar(antes, despues, comparar)
+        self.assertFalse(comparar.duplicated(["muestra","objetivo"]).any())
+        etiquetas = matriz(destino / "procedencia_final.csv.gz")
+        for i in log.itertuples():
+            self.assertEqual(etiquetas.at[i.muestra, i.objetivo], i.estado)
+            self.assertTrue(pd.notna(i.registro_fuente) and pd.notna(i.modelo))
+        p = pd.read_csv(salida / "estudio/predicciones.csv.gz")
+        self.assertTrue(p.groupby(["muestra","objetivo"]).escenario.nunique().eq(2).all())
+        self.assertTrue(p.groupby(["escenario","grupo"]).fold.nunique().eq(1).all())
+        sensibilidad = pd.read_csv(destino / "sensibilidad.csv")
+        n = sensibilidad.pivot(index="objetivo", columns="etapa", values="n")
+        self.assertEqual((n.post_todas - n.post_sin_marcadas).sum(),
+                         int(log.fuera_del_rango_Ishii.sum()))

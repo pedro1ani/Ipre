@@ -22,3 +22,4 @@ venv/
 /resultados/final/*.npz
 /resultados/final/*.png
 /resultados/final/insumos.json
+!/resultados/final/sensibilidad.png

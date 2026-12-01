@@ -35,3 +35,18 @@ class Estudio(unittest.TestCase):
         reglas=seleccionar(t)
         self.assertTrue(reglas.empty)
         self.assertTrue(aplicar(t,reglas,{"x":1.}).regla.isna().all())
+
+    def test_seleccion_excluye_copias_y_predictores_redundantes(self):
+        from ipre.estudio import candidatos, elegir
+
+        # y, copia de y, predictor a, otra versión de a, predictor b, proteína ausente.
+        r = np.eye(6)
+        r[0] = r[:, 0] = [1., 1., .8, .75, -.6, .95]
+        r[2, 3] = r[3, 2] = .98
+        n = np.full((6, 6), 12)
+        tipos = np.array(["met"]*5 + ["prot"])
+        nombres = np.array(["y", "y", "a", "a2", "b", "p"])
+        listas = candidatos(r, n, np.array([1,1,1,1,1,0]), 0, tipos, nombres, 7, .5)
+        self.assertEqual(listas["met"], [2,3,4])
+        self.assertEqual(listas["prot"], [])
+        self.assertEqual(elegir(listas, 0, r, n, ("met",), 7, 2), [2,4])

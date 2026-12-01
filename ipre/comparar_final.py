@@ -16,12 +16,51 @@ def descriptivos(x):
                              fuera_cercas_1_5_IQR=((x.lt(q1-1.5*iqr))|(x.gt(q3+1.5*iqr))).sum().where(x.count()>=4)))
 
 
+def sensibilidad_extremos(pre, post, imputaciones):
+    """Retira solo estimaciones marcadas en una copia temporal para medir su influencia."""
+    sin_extremos = post.copy()
+    marcas = imputaciones.loc[imputaciones.fuera_del_rango_Ishii.eq(True)]
+    for fila in marcas.itertuples():
+        if pd.notna(pre.at[fila.muestra, fila.objetivo]):
+            raise ValueError("Una medición experimental no puede retirarse del análisis")
+        sin_extremos.at[fila.muestra, fila.objetivo] = np.nan
+    objetivos = sorted(marcas.objetivo.unique())
+    tablas = []
+    for etapa, datos in [("pre", pre), ("post_todas", post), ("post_sin_marcadas", sin_extremos)]:
+        tabla = descriptivos(datos[objetivos])
+        tabla["etapa"] = etapa
+        tablas.append(tabla)
+    return pd.concat(tablas).rename_axis("objetivo")
+
+
+def figura_sensibilidad(dest, pre, post, sensibilidad, nombres):
+    fig, (a, b) = plt.subplots(1, 2, figsize=(10, 4), layout="constrained")
+    a.boxplot([pre["comun:fum"].dropna(), post["comun:fum"].dropna()],
+              tick_labels=[f"{pre['comun:fum'].count()} mediciones", "Con estimaciones"], whis=(0, 100),
+              showfliers=False)
+    a.set(title="Fumarato: mediana, cuartiles y rango", ylabel="Concentración (mM)")
+    sd = sensibilidad.reset_index().pivot(index="objetivo", columns="etapa", values="sd")
+    etapas = ["pre", "post_todas", "post_sin_marcadas"]
+    colores = ["#146b68", "#b95226", "#69759c"]
+    for j, (etapa, color) in enumerate(zip(etapas, colores)):
+        b.barh(np.arange(len(sd)) + (j-1)*.24, sd[etapa], height=.22, color=color,
+               label=["Observadas", "Con todas", "Sin las marcadas"][j])
+    b.set(yticks=np.arange(len(sd)), yticklabels=nombres.loc[sd.index],
+          xlabel="SD muestral (mM)", title="Sensibilidad de las señales afectadas")
+    b.legend(fontsize=8)
+    fig.savefig(dest/"sensibilidad.png", dpi=130)
+    plt.close(fig)
+
+
 def analizar(dest, original, final, registro, meta, tipo, nombres):
     ids = meta.index[meta.cohorte.eq("Ishii_principal")]
     cols = tipo.index[tipo.eq("intracellular") & ~tipo.index.str.startswith("MMC2:")]
     pre, post = original.loc[ids,cols], final.loc[ids,cols]
     log = registro[registro.muestra.isin(ids)]
     imp = log[log.estado.ne("abstencion")]
+    sensibilidad = sensibilidad_extremos(pre, post, imp)
+    sensibilidad.to_csv(dest/"sensibilidad.csv")
+    figura_sensibilidad(dest, pre, post, sensibilidad, nombres)
     def contar(tabla):
         return tabla.objetivo.value_counts().reindex(cols, fill_value=0)
     cobertura = pd.DataFrame(dict(etiqueta=nombres[cols], observadas=pre.count(),

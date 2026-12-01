@@ -24,7 +24,7 @@ Para un objetivo con media y escala de entrenamiento μ y s en log, la predicci�
 - Se reestiman escala, correlaciones, panel, parámetros y orden de métodos en cada entrenamiento. Las dos fuentes comparten columna solo cuando existe correspondencia documentada. El archivo de predicciones permite reconstruir cada máscara con el par cultivo–objetivo y el bloque.
 - Para habilitar un método específico se requiere cobertura interna ≥70 % de la mediana, menor error absoluto en las mismas observaciones, ganancia media por grupo superior a un error estándar y mejora en al menos dos bloques internos. La mediana queda como control general. Los finalistas se ordenan por ganancia interna frente al control; distintas alternativas pueden tener diferente soporte. Se publican contrastes externos directos entre paneles para que una ganancia frente a mediana no se interprete como prueba del aporte proteico.
 - Para el radio nominal del 90 %, se ordenan los máximos absolutos de error en cada grupo interno. Se toma el elemento ceil(0,9·(G+1)); si no existe (menos de nueve grupos) la regla se abstiene. En prueba solo devuelve una estimación con radio ≤2 IQR del objetivo en Ishii de entrenamiento. El intervalo es [max(0,pred−radio), pred+radio] en mM. Es calibración empírica con selección interna, no garantía conformal independiente. Se mide su cobertura externa **entre las predicciones emitidas**.
-- Decisión para una futura aplicación: exigir por objetivo al menos nueve grupos externos con respuesta, respuesta en ≥50 % de las consultas positivas y cobertura empírica del intervalo ≥90 %. Se prefiere A; B solo se recomienda si cumple esos mínimos y supera A sobre al menos diez consultas comunes, con ventaja superior a un error estándar de grupos y en al menos tres bloques. Si ninguna opción satisface la regla, abstenerse. Son mínimos operativos conservadores: esta recomendación posterior a la validación requiere una cohorte nueva para evaluar su propia selección. Tampoco se extrapola a censura ni se autoriza una identidad incierta. No se escribe ningún valor en la matriz experimental.
+- Decisión para aplicar el catálogo: exigir por objetivo al menos nueve grupos externos con respuesta, respuesta en ≥50 % de las consultas positivas y cobertura empírica del intervalo ≥90 %. Se prefiere A; B solo se recomienda si cumple esos mínimos y supera A sobre al menos diez consultas comunes, con ventaja superior a un error estándar de grupos y en al menos tres bloques. Si ninguna opción satisface la regla, abstenerse. Son mínimos operativos conservadores: esta recomendación posterior a la validación requiere una cohorte nueva para evaluar su propia selección. Tampoco se extrapola a censura ni se autoriza una identidad incierta. No se escribe ningún valor en la matriz experimental.
 
 ```mermaid
 flowchart TD
@@ -38,11 +38,11 @@ flowchart TD
   G -->|Sí| H["Evaluar error e intervalo fuera del grupo"]
   G -->|No| I["Abstención"]
   H --> J{"¿Supera los mínimos externos del objetivo?"}
-  J -->|Sí| K["Recomendar escenario para aplicación futura"]
+  J -->|Sí| K["Elegir escenario para la aplicación"]
   J -->|No| I
 ```
 
 global.csv resume micro (cada celda pesa igual) y macro (cada objetivo con predicción pesa igual). metricas.csv.gz separa cada metabolito y unidad; R² solo se interpreta con variación y observaciones suficientes. comparaciones.csv.gz usa las mismas celdas, incluyendo deltas por grupo y bloque. condiciones.csv localiza perturbaciones difíciles. La ausencia de predicción reduce cobertura y no equivale a error cero.
 
 
-El catálogo local catalogo_final.csv.gz conserva las opciones en orden de aplicación: se recalculan los criterios con predicciones fuera de grupo y se reajustan los atributos con todos los cultivos permitidos por el escenario. Si no queda ninguna opción con soporte y radio admisible, la decisión definitiva pasa a abstención. No se imputan huecos reales en estos tres bloques.
+El catálogo local catalogo_final.csv.gz conserva las opciones en orden de aplicación: se recalculan los criterios con predicciones fuera de grupo y se reajustan los atributos con todos los cultivos permitidos por el escenario. Si no queda ninguna opción con soporte y radio admisible, la decisión definitiva pasa a abstención. La aplicación a huecos reales y su sensibilidad se describen en [resultados finales](resultados/final/README.md).

@@ -39,4 +39,6 @@ Si ya están las matrices y el catálogo final de la misma ejecución, basta el 
 - **correlaciones.npz**: filas = señales modificadas, columnas = todas las series comparables; rho de Spearman y número de pares pre/post en escala nativa y con log para concentraciones y abundancias. Las correlaciones entre dos series intactas no cambian. Se necesitan tres pares y variación; aumentar el número de pares mediante imputación no aumenta el número de observaciones experimentales independientes.
 - **distribuciones_cobertura.png**: cajas, mediciones e imputaciones, cambio de SD, cobertura y radios. **disponibilidad_correlacion.png**: máscaras y correlaciones antes/después. **validacion_residuos.png**: valores externos conocidos frente a predichos y distribución del error por escenario. **insumos.json**: huellas de entradas de esta ejecución.
 
-Decisión pendiente: revisar las sustituciones generales y las señales sensibles a extremos antes de consolidar el notebook final.
+El análisis de sensibilidad (sensibilidad.csv, generado localmente) compara las señales afectadas en tres estados: mediciones originales, matriz con todas las estimaciones y copia sin las cuatro estimaciones fuera del rango experimental. La matriz final conserva las cuatro con su marca. El notebook principal presenta el contraste y distingue las sustituciones generales.
+
+![Comparación descriptiva en mM](sensibilidad.png)
