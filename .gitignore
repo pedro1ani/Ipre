@@ -10,3 +10,7 @@ venv/
 *~
 /tmp/
 /salida_protocolo/
+/resultados/*.gz
+/resultados/diccionario.csv
+/resultados/muestras.csv
+/resultados/parametros_descriptivos.csv
