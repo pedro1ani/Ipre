@@ -1,11 +1,11 @@
-name: Verificar el protocolo de imputación
+name: Validar el protocolo individual
 on: [push, pull_request]
 permissions:
   contents: read
 jobs:
   reproducir:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
     env:
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
@@ -15,9 +15,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
       - run: python -m pip install -r requirements.txt
-      - name: Ejecutar el notebook desde un checkout limpio
-        run: jupyter execute notebooks/analisis.ipynb --timeout=1800
-      - run: python -m unittest discover -s tests
-      - name: Verificar la reproducibilidad de las decisiones y la integridad de las fuentes
-        run: git diff --exit-code -- data/ sources/ resultados/final/cobertura.csv resultados/final/resumen.csv resultados/estudio/decision_por_objetivo.csv
+      - name: Ejecutar el único notebook con un kernel nuevo
+        run: jupyter execute notebooks/analisis.ipynb --timeout=600
+      - name: Probar fuentes, particiones, seis objetivos y abstenciones
+        run: python -m unittest discover -s tests -v
+      - name: Comprobar que las fuentes no cambiaron
+        run: git diff --exit-code -- data/ sources/ auditoria/

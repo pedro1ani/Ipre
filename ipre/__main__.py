@@ -1,134 +1,204 @@
-"""Construye los entregables: python -m ipre."""
+"""Uso: python -m ipre "nombre o identificador de la serie intracelular"."""
+import argparse
 import hashlib
 import json
 import platform
+import sys
 from importlib.metadata import version
+from pathlib import Path
+from urllib.parse import quote
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from threadpoolctl import threadpool_limits
 
-from .matriz import AUX, BD, RAIZ, conexion, datos
-from .transformar import EscalaLog, logaritmo, unidades_publicadas
+from .asociaciones import vector
+from .comparar_final import correlaciones, describir, estadisticas
+from .completar import completar, disponibilidad
+from .estudio import FAMILIAS, OPCIONES, POR_ID, ajustar_particion, validar
+from .informe_estudio import comparar, escribir_json, estabilidad_coeficientes, figura_original, figuras, informe
+from .matriz import AUX, BD, RAIZ, Base, buscar, identidad, resolver
+from .seleccion import seleccionar
+
+RESULTADOS = RAIZ / "resultados"
+ENTRADAS = [BD, AUX, RAIZ/"sources/ishii.xlsx", RAIZ/"auditoria/homologacion_maestra.csv",
+            RAIZ/"auditoria/metadatos.csv"]
 
 
-def construir(destino):
+def carpeta_objetivo(objetivo):
+    return quote(objetivo.replace(":", "__"), safe="").replace("%", "~")
+
+
+def preparar(base, destino):
+    """Exportación opcional de la infraestructura, sin ajustar ningún modelo."""
     destino.mkdir(parents=True, exist_ok=True)
-    t, meta, pares = datos()
-
-    def matriz(columna, campo):
-        return t.pivot(index="muestra", columns=columna, values=campo).reindex(meta.index)
-
-    original = matriz("variable", "valor")
-    valores = matriz("serie_modelo", "comparable")
-    mascara = matriz("serie_modelo", "estado")
-    # Un registro ausente no demuestra por sí solo que el laboratorio intentó medirlo.
-    for fuente, ids in meta.groupby("dataset_id").groups.items():
-        ajenas = valores.columns.difference(t.loc[t.fuente.eq(fuente), "serie_modelo"])
+    t = base.traza
+    original = t.pivot(index="muestra", columns="variable", values="valor")
+    mascara = t.pivot(index="muestra", columns="serie_modelo", values="estado").reindex(base.meta.index)
+    for fuente, ids in base.meta.groupby("dataset_id").groups.items():
+        ajenas = mascara.columns.difference(t.loc[t.fuente.eq(fuente), "serie_modelo"])
         mascara.loc[ids, ajenas] = "fuera_diseno_fuente"
-    for tipo in ["proteina", "ARNm"]:
-        for _, bloque in t[t.tipo.eq(tipo)].groupby("serie"):
-            sin_corrida = meta.index[meta.dataset_id.eq("ISHII2007") & ~meta.index.isin(bloque.muestra)]
-            mascara.loc[sin_corrida, bloque.serie_modelo.unique()] = "sin_corrida_de_serie"
+    for _, g in t[t.tipo.isin(["ARNm", "proteina"])].groupby(["tipo", "serie"]):
+        ids = base.meta.index[base.meta.dataset_id.eq("ISHII2007") & ~base.meta.index.isin(g.muestra)]
+        mascara.loc[ids, g.serie_modelo.unique()] = "sin_corrida_de_serie"
     mascara = mascara.fillna("sin_registro_muestra_serie")
-    dic = t[["variable", "serie_modelo", "fuente", "tipo", "etiqueta", "unidad",
-             "divisor", "hoja", "protocolo"]].drop_duplicates().set_index("variable")
-    assert dic.index.is_unique
-    dic["unidad_comparable"] = dic.unidad.where(~dic.tipo.isin(["intracellular", "extracellular"]), "mM")
-    dic["usar_log"] = dic.tipo.isin(["intracellular", "extracellular", "proteina", "ARNm"])
-    nativa = unidades_publicadas(valores, dic, meta)
-    np.testing.assert_allclose(nativa[original.columns], original, equal_nan=True)
-    x = valores[dic.loc[dic.usar_log, "serie_modelo"].unique()].sort_index(axis=1)
-    log = logaritmo(x)
-    estado_log = mascara[x.columns].copy()
-    estado_log[x.eq(0)] = "cero_observado_sin_log"
-    estado_log[x.lt(0)] = "negativo_observado_sin_log"
-    escala = EscalaLog().fit(x)
-    z = escala.transform(x)
-    recuperado = escala.inverse_transform(z)
-    np.testing.assert_allclose(recuperado[escala.activas],
-                               x[escala.activas].where(x[escala.activas] > 0), equal_nan=True)
-    # Inventario de huecos dentro de un ensayo respaldado por medidas positivas en la fuente.
-    candidatos = mascara.eq("not_detected_unspecified")
-    for fuente, ids in meta.groupby("dataset_id").groups.items():
-        candidatos.loc[ids] &= valores.loc[ids].gt(0).any()
-    # Presencia de una celda no equivale a elegibilidad química o predictiva.
-    for nombre, tabla in [
-        ("matriz_original", original), ("matriz_comparable", valores), ("mascara", mascara),
-        ("diccionario", dic), ("muestras", meta), ("candidatos_a_evaluar", candidatos),
-        ("matriz_log", log), ("estado_log", estado_log), ("z_descriptiva", z),
-        ("parametros_descriptivos", escala.parametros),
-    ]:
-        if nombre in {"muestras", "diccionario", "parametros_descriptivos"}:
-            tabla.to_csv(destino / (nombre + ".csv"))
+    for c in base.fisica.columns.difference(mascara.columns):
+        mascara[c] = np.where(base.fisica[c].notna(), "reported", "sin_registro_muestra_serie")
+    dic = t[["serie_modelo", "variable", "etiqueta", "tipo", "fuente", "unidad", "divisor",
+             "hoja", "protocolo"]].drop_duplicates().reset_index(drop=True).copy()
+    dic["unidad_comparable"] = dic.unidad.where(~dic.tipo.isin(["intracellular","extracellular"]), "mM")
+    for c, unidad in [("dry_cell_weight_g_per_L", "g/L"), ("dilution_rate_h_inv", "h^-1")]:
+        dic.loc[len(dic)] = [c, c, c, "experimental", "ISHII2007", unidad, 1., "metadatos", None, unidad]
+    dic.to_csv(destino/"diccionario.csv", index=False)
+    for nombre, tabla in [("matriz_original", original), ("matriz_comparable", base.fisica),
+                          ("mascara", mascara), ("matriz_transformada", base.x)]:
+        tabla.to_csv(destino/(nombre+".csv.gz"), compression={"method":"gzip", "mtime":0})
+    t.to_csv(destino/"trazabilidad.csv.gz", index=False, compression={"method":"gzip", "mtime":0})
+    base.meta.to_csv(destino/"muestras.csv")
+    base.pares.to_csv(destino/"homologacion.csv", index=False)
+    return destino
+
+
+def conclusiones(modelos, reglas, plan, y):
+    familias = {"Proteínas": "proteinas", "Flujos": "flujos", "ARNm": "ARNm",
+                "Otras variables": "otras"}
+    salida = {}
+    for titulo, familia in [("Gerosa MMC2", None), *familias.items()]:
+        ids = {o.id for o in OPCIONES if (o.fuente == "B" if familia is None
+               else familia in FAMILIAS.get(o.panel, ()))}
+        n = int(modelos.loc[modelos.id.isin(ids), "n"].max())
+        usadas = [r["id"] for r in plan if r["id"] in ids]
+        if usadas:
+            texto = "incluida en la jerarquía validada: "+", ".join(usadas)
+        elif not n:
+            texto = ("sin correspondencia con Ishii para este objetivo" if familia is None
+                     and not y.startswith("comun:") else "sin predicciones externas evaluables")
+        elif reglas.loc[reglas.id.isin(ids), "motivo"].str.startswith("admisible").any():
+            texto = "hubo opciones admisibles, sin prioridad o cobertura adicional para la jerarquía"
         else:
-            tabla.to_csv(destino / (nombre + ".csv.gz"), compression={"method": "gzip", "mtime": 0})
-    pares.to_csv(destino / "homologacion.csv", index=False)
-    t.to_csv(destino / "trazabilidad.csv.gz", index=False, compression={"method": "gzip", "mtime": 0})
-    inventario_sql = []
-    for ruta in [BD, AUX]:
-        with conexion(ruta) as db:
-            for (tabla,) in db.execute("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name"):
-                n = db.execute(f'SELECT COUNT(*) FROM "{tabla}"').fetchone()[0]
-                inventario_sql.append((ruta.name, tabla, n))
-    pd.DataFrame(inventario_sql, columns=["base", "tabla", "filas"]).to_csv(
-        destino / "tablas_sql.csv", index=False)
-    resumen = []
-    for fuente, ids in meta.groupby("dataset_id").groups.items():
-        bloque = valores.loc[ids]
-        sub = t[t.fuente.eq(fuente)]
-        simultaneos = sub[sub.valor.notna()].groupby("muestra").tipo.agg(set)
-        resumen.append(dict(fuente=fuente, muestras=len(ids), observados=bloque.count().sum(),
-                            faltantes=bloque.isna().sum().sum(), fraccion_faltante=bloque.isna().mean().mean(),
-                            fuera_diseno=mascara.loc[ids].eq("fuera_diseno_fuente").sum().sum(),
-                            candidatos=candidatos.loc[ids].sum().sum(),
-                            proteina_y_metabolito=sum({"proteina", "intracellular"} <= v for v in simultaneos)))
-    pd.DataFrame(resumen).to_csv(destino / "resumen.csv", index=False)
-    inventario = t.groupby(["fuente", "tipo"]).agg(series=("variable", "nunique"),
-                                                    observados=("valor", "count"), registros=("valor", "size"))
-    inventario.to_csv(destino / "series.csv")
-    graficar(destino, valores, mascara, x, log, z)
-    entradas = [BD, AUX, RAIZ / "sources/ishii.xlsx", RAIZ / "auditoria/homologacion_maestra.csv",
-                RAIZ / "auditoria/metadatos.csv"]
-    config = dict(python=platform.python_version(), paquetes={p: version(p) for p in
-                  ["pandas", "numpy", "scikit-learn", "scipy", "matplotlib", "openpyxl"]},
-                  sha256={str(p.relative_to(RAIZ)): hashlib.sha256(p.read_bytes()).hexdigest() for p in entradas})
-    (destino / "ejecucion.json").write_text(json.dumps(config, indent=2) + "\n")
-    return pd.DataFrame(resumen)
+            texto = "hubo predicciones, pero la evidencia interna no justificó usarla"
+        salida[titulo] = texto
+    return salida
 
 
-def graficar(destino, valores, mascara, x, log, z):
-    from matplotlib.colors import ListedColormap
-    from matplotlib.patches import Patch
+def estudiar(objetivo, *, base=None, salida=RESULTADOS):
+    """Ejecuta desde los originales. El directorio y la matriz son específicos del objetivo."""
+    base = Base() if base is None else base
+    y = resolver(base, objetivo)
+    d = Path(salida)/"objetivos"/carpeta_objetivo(y)
+    d.mkdir(parents=True, exist_ok=True)
+    muestras = disponibilidad(base, y)
+    muestras.to_csv(d/"disponibilidad.csv")
+    caracter = []
+    for cohorte, g in muestras.groupby("cohorte", sort=False):
+        positivas = g.observado_mM.gt(0)
+        caracter.append(dict(cohorte=cohorte, muestras=len(g), **describir(g.observado_mM),
+                             positivas=positivas.sum(), grupos_positivos=g.loc[positivas, "grupo"].nunique(),
+                             candidatas=g.candidata.sum(), codigos=json.dumps(g.codigo_original.value_counts().to_dict())))
+    pd.DataFrame(caracter).to_csv(d/"caracterizacion.csv", index=False)
+    ids = base.principal
+    faltan = muestras.index[muestras.candidata]
+    disp = base.x.loc[faltan if len(faltan) else ids].notna().mean()
+    rank = vector(base.x, y, base.meta.index[base.meta.dataset_id.eq("ISHII2007")],
+                  base.gerosa, disp).join(base.series)
+    pares_principales = base.x.loc[ids].notna().mul(base.x.loc[ids, y].notna(), axis=0).sum()
+    rank["n_ishii_principal"] = pares_principales
+    rank["n_ishii_WT_otra_dilucion"] = rank.n_ishii - rank.n_ishii_principal
+    rank["n_huecos_con_atributo"] = base.x.loc[faltan].notna().sum()
+    rank["n_huecos"] = len(faltan)
+    rank["disponibilidad_en_huecos"] = rank.n_huecos_con_atributo / (len(faltan) or np.nan)
+    rank["admisible_exploratorio"] = (rank.n_ishii_principal >= 4) & rank.rho.notna() & (rank.disponibilidad > 0) & (
+        ~rank.index.isin(base.incompatibles(y)))
+    rank = rank.sort_values("puntaje", ascending=False, kind="stable")
+    rank.to_csv(d/"spearman.csv")
+    por_familia = rank.assign(cuatro_pares=rank.n_ishii_principal.ge(4)).groupby("familia").agg(
+        series=("tipo","size"), con_cuatro_pares_Ishii=("cuatro_pares","sum"),
+        max_pares_Ishii=("n_ishii_principal","max"), con_asociacion_y_disponibilidad=(
+            "admisible_exploratorio","sum"))
+    por_familia.to_csv(d/"disponibilidad_atributos.csv")
+    figura_original(d/"figuras", y, muestras, rank)
+    with threadpool_limits(limits=1):
+        valid, largo, decisiones, fichas, folds = validar(base, y)
+        # Se vuelve a seleccionar con particiones internas de los 30 cultivos.
+        # Ninguno de los cinco resultados de prueba se pasa a esta función.
+        plan, reglas, _ = seleccionar(base, y, ids)
+        consulta = ids[base.fisica.loc[ids, y].isna()]
+        ajuste = ajustar_particion(base, y, ids, consulta, aplicacion=True)
+    reglas["reajuste"] = reglas.id.map(lambda c: ajuste.fichas.get(c, {}).get(
+        "motivo", "ajustado" if c in ajuste.fichas else "fuente_u_objetivo_sin_soporte"))
+    plan = [r for r in plan if r["id"] in ajuste.pred]
+    final = completar(base, y, plan, ajuste, muestras)
+    principal = final.loc[ids]
+    valid["escala_log"] = [next((f.get("escala_log") for f in fichas[
+        (fichas.bloque == b) & (fichas.id == c)].to_dict("records")), np.nan)
+        for b, c in zip(valid.bloque, valid.configuracion)]
+    valid["residuo_mM"] = valid.pred_mM-valid.verdad_mM
+    valid.to_csv(d/"validacion.csv")
+    largo.to_csv(d/"predicciones_configuraciones.csv.gz", compression={"method":"gzip", "mtime":0})
+    reglas.to_csv(d/"seleccion_interna_final.csv", index=False)
+    decisiones.to_csv(d/"seleccion_por_bloque.csv", index=False)
+    folds.to_csv(d/"particiones.csv", index=False)
+    fichas_finales = pd.DataFrame([dict(id=c, bloque="reajuste", **f) for c,f in ajuste.fichas.items()])
+    diag = pd.concat([fichas, fichas_finales], ignore_index=True)
+    for c in ["atributos", "coef", "rho", "pares_ishii", "residuos_train_z"]:
+        if c in diag:
+            diag[c] = diag[c].map(lambda v: json.dumps(v) if isinstance(v, list) else "")
+    diag.to_csv(d/"ajustes_y_predictores.csv.gz", index=False, compression={"method":"gzip", "mtime":0})
+    estabilidad_coeficientes(fichas).to_csv(d/"estabilidad_coeficientes.csv", index=False)
+    modelos = comparar(valid, largo, fichas, d)
+    resumen = modelos.iloc[0].to_dict()
+    aviso = ""
+    if resumen["n"] == 0:
+        aviso = "La jerarquía no emitió predicciones externas evaluables."
+    elif resumen["cobertura_intervalo"] < .90:
+        aviso = "La cobertura externa de los intervalos quedó por debajo del 90 % nominal."
+    final["advertencia_validacion"] = aviso
+    final.to_csv(d/"serie_final.csv")
+    final[final.pred_mM.notna()].to_csv(d/"imputaciones.csv")
+    final[final.estado.eq("abstencion")].to_csv(d/"abstenciones.csv")
+    stats = estadisticas(principal)
+    stats.to_csv(d/"estadisticas_pre_post.csv", index=False)
+    predictores = list(dict.fromkeys([c for r in plan for c in ajuste.fichas.get(r["id"], {}).get("atributos", [])]
+                                    + list(rank.index[rank.admisible_exploratorio][:5])))
+    correlaciones(principal, base.x, predictores).to_csv(d/"correlaciones_pre_post.csv", index=False)
+    aporte = conclusiones(modelos, reglas, plan, y)
+    faltas = principal.observado_mM.isna()
+    info = dict(objetivo=y, nombre=base.series.at[y, "etiqueta"], identidad=identidad(base, y),
+                unidad="mM", advertencia_validacion=aviso, fuentes={"A":"Ishii principal", "B":"Ishii principal + Gerosa MMC2"},
+                metodo_de_intervalo="máximos de error absoluto por grupo interno; nominal 90 %, no posterior",
+                jerarquia=[dict(**r, ajuste=ajuste.fichas.get(r["id"], {"motivo":"sin_ajuste_final"}))
+                           for r in plan], aportes=aporte, evaluacion_externa=resumen,
+                aplicacion=dict(observadas=int((~faltas).sum()), faltantes=int(faltas.sum()),
+                                candidatas=int(principal.candidata.sum()), especificas=int(principal.estado.eq(
+                                    "estimacion_especifica").sum()), generales=int(principal.estado.eq(
+                                    "sustitucion_general").sum()), pendientes=int(principal.final_mM.isna().sum())),
+                motivos_descarte=reglas.motivo.value_counts().to_dict(), semilla=42,
+                python=platform.python_version(), versiones={p:version(p) for p in
+                    ["numpy", "pandas", "scipy", "scikit-learn", "matplotlib", "openpyxl"]},
+                entradas_sha256={str(p.relative_to(RAIZ)):hashlib.sha256(p.read_bytes()).hexdigest() for p in ENTRADAS})
+    escribir_json(d/"metodologia_seleccionada.json", info)
+    figuras(d/"figuras", final, valid, modelos)
+    informe(d, y, principal, resumen, stats, plan, aporte, aviso)
+    return d
 
-    colores = ["#ececec", "#deac5d", "#17675d"]
-    ids = sorted(valores.index, key=lambda s: (s.startswith("MMC2_"), s))
-    estado = np.where(valores.loc[ids].notna(), 2,
-                      np.where(mascara.loc[ids].eq("fuera_diseno_fuente"), 0, 1))
-    fig, ax = plt.subplots(figsize=(11, 4))
-    ax.imshow(estado, aspect="auto", interpolation="nearest", cmap=ListedColormap(colores))
-    ax.set(xlabel="Series analíticas (orden del diccionario de la matriz comparable)",
-           title="Disponibilidad por muestra y serie", yticks=[0, 33, 34, 41],
-           yticklabels=[ids[i] for i in [0, 33, 34, 41]])
-    ax.axhline(33.5, color="black", linewidth=.7)
-    ax.legend(handles=[Patch(color=c, label=l) for c, l in zip(colores, [
-        "Fuera del diseño de la fuente", "Sin valor", "Observado"])], loc="upper center",
-        bbox_to_anchor=(.5, -.18), ncol=3)
-    fig.tight_layout()
-    fig.savefig(destino / "disponibilidad.png", dpi=150)
-    plt.close(fig)
-    fig, axes = plt.subplots(2, 3, figsize=(10, 5))
-    for fila, col in enumerate(["comun:pep", "comun:succ"]):
-        for ax, tabla, titulo in zip(axes[fila], [x, log, z], ["mM", "ln(C / 1 mM)", "z descriptivo"]):
-            for fuente, conjunto in [("Ishii", ~x.index.str.startswith("MMC2_")),
-                                     ("Gerosa", x.index.str.startswith("MMC2_"))]:
-                ax.hist(tabla.loc[conjunto, col].dropna(), bins=9, histtype="step", label=fuente)
-            ax.set(xlabel=titulo, ylabel=col.split(":")[1] + " · frecuencia")
-    axes[0, 0].legend()
-    fig.tight_layout()
-    fig.savefig(destino / "transformaciones.png", dpi=150)
-    plt.close(fig)
+
+def main():
+    parser = argparse.ArgumentParser(description="Evaluar e imputar una sola serie intracelular.")
+    parser.add_argument("objetivo", help="Nombre, ID de serie, o 'preparar' para exportar la matriz integrada.")
+    parser.add_argument("--buscar", action="store_true", help="Mostrar las series coincidentes sin entrenar.")
+    args = parser.parse_args()
+    base = Base()
+    if args.buscar:
+        print(buscar(base, args.objetivo).to_string(index=False))
+    elif args.objetivo == "preparar":
+        print(preparar(base, RESULTADOS/"preparacion"))
+    else:
+        try:
+            y = resolver(base, args.objetivo, preguntar=input if sys.stdin.isatty() else None)
+        except ValueError as e:
+            parser.exit(2, str(e)+"\n")
+        print(estudiar(y, base=base))
 
 
 if __name__ == "__main__":
-    print(construir(RAIZ / "resultados").to_string(index=False))
+    main()

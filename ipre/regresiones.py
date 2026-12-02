@@ -25,6 +25,7 @@ def ajustar(x, y, consulta, media, escala):
     if np.ptp(fit)>1e-10 and np.ptp(abs(res))>1e-10:
         hetero = np.corrcoef(rankdata(fit), rankdata(abs(res)))[0,1]
     return pred, dict(n=n, p=p, coef=coef.tolist(), condicion=condicion,
+                      residuos_train_z=res.tolist(), intercepto_z=float(coef[0]),
                       r2_ajuste=1-res@res/np.sum((b-b.mean())**2),
                       rho_abs_residuo_ajuste=hetero, factor_media=factor,
                       sd_residuo_z=np.sqrt(res@res/(n-p-1)))

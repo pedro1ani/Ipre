@@ -1,175 +1,219 @@
-"""Comparaciones externas: error, abstenciones y aporte sobre eventos idénticos."""
+"""Resultados de una sola serie: error externo, aportes pareados y efecto de completar."""
 import json
-import warnings
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from .asociaciones import cargar
+from .estudio import MEDIANA, OPCIONES, POR_ID, Opcion
+from .seleccion import BASE_PANEL, parear
 
 
-def metricas(t, col):
-    a=t[t[col].notna()]
-    d=dict(intentos=len(t), n=len(a), cobertura=len(a)/len(t), grupos=a.grupo.nunique())
-    if a.empty:return d
-    for escala,y,p in [("mM",a.verdad,a[col]),("z",(np.log(a.verdad)-a.media_log)/a.escala_log,
-                                              (np.log(a[col])-a.media_log)/a.escala_log)]:
-        err=p-y
-        d.update({f"MAE_{escala}":abs(err).mean(),f"RMSE_{escala}":np.sqrt(np.mean(err**2)),
-                  f"sesgo_{escala}":err.mean()})
-        # R² global agrupando metabolitos o z de distintos escaladores carece de referencia única.
-        if a.objetivo.nunique()==1 and y.nunique()>1 and len(y)>=3 and (escala=="mM" or a.fold.nunique()==1):
-            d["R2_"+escala]=1-(err**2).sum()/((y-y.mean())**2).sum()
-    if col=="regla":
-        d["cobertura_intervalo_entre_emitidos"]=(abs(a[col]-a.verdad)<=a.radio).mean()
-        d["amplitud_media_mM"]=(a[col]+a.radio-(a[col]-a.radio).clip(lower=0)).mean()
-    return d
+def escribir_json(ruta, datos):
+    def limpio(v):
+        if isinstance(v, dict):
+            return {str(k): limpio(x) for k, x in v.items()}
+        if isinstance(v, (list, tuple, np.ndarray)):
+            return [limpio(x) for x in v]
+        if v is None or pd.isna(v):
+            return None
+        if isinstance(v, np.generic):
+            return v.item()
+        return v
+    ruta.write_text(json.dumps(limpio(datos), indent=2, ensure_ascii=False, allow_nan=False)+"\n",
+                    encoding="utf-8")
 
 
-def parear(t, alt, ref):
-    a=t.dropna(subset=[alt,ref]).copy()
-    if a.empty:return dict(n=0)
-    e1=(a[alt]-a.verdad).abs();e0=(a[ref]-a.verdad).abs()
-    delta=e1-e0
-    dg=delta.groupby(a.grupo).mean()
-    return dict(n=len(a),grupos=len(dg),MAE_alt=e1.mean(),MAE_ref=e0.mean(),
-                delta_mM=delta.mean(),delta_grupos=dg.mean(),SE_delta=dg.sem(),
-                bloques_mejoran=int((delta.groupby(a.fold).mean()<0).sum()),
-                bloques_comunes=a.fold.nunique())
+def metricas(t):
+    a = t.dropna(subset=["pred_mM", "verdad_mM"])
+    e = a.pred_mM-a.verdad_mM
+    m = e.abs().groupby(a.grupo).mean()
+    intervalos = a.dropna(subset=["radio90_mM"])
+    error_int = (intervalos.pred_mM-intervalos.verdad_mM).abs()
+    iz = np.log(a.pred_mM/a.verdad_mM) / a.get("escala_log", np.nan)
+    return dict(intentos=len(t), n=len(a), grupos=a.grupo.nunique(),
+                cobertura=len(a)/len(t) if len(t) else np.nan, MAE_mM=e.abs().mean(),
+                RMSE_mM=np.sqrt(e.pow(2).mean()), sesgo_mM=e.mean(), MAE_grupos_mM=m.mean(),
+                SD_MAE_entre_grupos_mM=m.std(), MAE_z=iz.abs().mean(),
+                R2_mM=1-e.pow(2).sum()/((a.verdad_mM-a.verdad_mM.mean())**2).sum()
+                if len(a) >= 3 and a.verdad_mM.nunique() > 1 else np.nan,
+                n_intervalos=len(intervalos), cobertura_intervalo=(error_int <= intervalos.radio90_mM).mean(),
+                amplitud_media_mM=(intervalos.pred_mM+intervalos.radio90_mM-
+                                   (intervalos.pred_mM-intervalos.radio90_mM).clip(lower=0)).mean())
 
 
-def resumir(destino,pred,coef):
-    modelos=[c for c in pred if c.startswith("ols/") or c in ["mediana","knn","iterativo","regla"]]
-    resultados=[]; comparaciones=[]
-    for esc,t in pred.groupby("escenario"):
-        for y,g in [("GLOBAL_MICRO",t),*t.groupby("objetivo")]:
-            for col in modelos:
-                resultados.append(dict(escenario=esc,objetivo=y,modelo=col,**metricas(g,col)))
-            for alt in modelos:
-                if alt=="mediana":continue
-                refs=["mediana"]
-                if alt.startswith("ols/"):
-                    _,panel,p,politica=alt.split("/")
-                    if panel in ("mixto","ampliado","prot"):refs+=["ols/met/1/"+politica,"ols/met/2/"+politica]
-                for ref in refs:
-                    if ref in t:comparaciones.append(dict(escenario=esc,objetivo=y,alternativa=alt,referencia=ref,**parear(g,alt,ref)))
-    t=pred[pred.escenario.eq("A")].merge(pred[pred.escenario.eq("B")],on=["muestra","objetivo","verdad","grupo","fold"],suffixes=("_A","_B"),validate="one_to_one")
-    assert len(t)*2==len(pred)
-    for y,g in [("GLOBAL_MICRO",t),*t.groupby("objetivo")]:
-        for col in modelos:
-            comparaciones.append(dict(escenario="B_vs_A",objetivo=y,alternativa=col+"_B",referencia=col+"_A",
-                                       **parear(g,col+"_B",col+"_A")))
-    metric=pd.DataFrame(resultados)
-    metric.to_csv(destino/"metricas.csv.gz",index=False)
-    total=metric[metric.objetivo.eq("GLOBAL_MICRO")].copy()
-    macro=metric[~metric.objetivo.eq("GLOBAL_MICRO")].groupby(["escenario","modelo"]).MAE_mM.agg(["mean","count"])
-    total.join(macro.rename(columns={"mean":"MAE_macro_mM","count":"objetivos_con_pred"}),on=["escenario","modelo"]).to_csv(destino/"global.csv",index=False)
-    compar=pd.DataFrame(comparaciones)
-    compar.to_csv(destino/"comparaciones.csv.gz",index=False)
-    # Criterio para un uso futuro; no se atribuye a esta decisión una nueva validación independiente.
-    filas=[]
-    for y,t in metric[metric.modelo.eq("regla") & ~metric.objetivo.eq("GLOBAL_MICRO")].groupby("objetivo"):
-        apto=t[(t.grupos>=9)&(t.cobertura_intervalo_entre_emitidos>=.9)&(t.cobertura>=.5)]
-        opciones=set(apto.escenario)
-        dg=compar[(compar.escenario=="B_vs_A")&(compar.objetivo==y)&(compar.alternativa=="regla_B")]
-        evidencia=not dg.empty and (dg.n.iloc[0]>=10 and dg.delta_grupos.iloc[0]<-dg.SE_delta.iloc[0]
-                                     and dg.bloques_mejoran.iloc[0]>=3)
-        esc="B" if "B" in opciones and evidencia else "A" if "A" in opciones else "abstencion"
-        filas.append(dict(objetivo=y,escenario_recomendado=esc))
-    # Incluye también los analitos sin una verdad Ishii positiva evaluable.
-    _,tipos,etiquetas,_,_=cargar()
-    ishii=tipos.index[tipos.eq("intracellular") & ~tipos.index.str.startswith("MMC2:")]
-    decision=pd.DataFrame(filas).set_index("objetivo").reindex(ishii)
-    decision.index.name="objetivo"
-    decision["evaluado"]=decision.escenario_recomendado.notna()
-    decision["escenario_recomendado"]=decision.escenario_recomendado.fillna("abstencion")
-    decision["etiqueta"]=etiquetas.reindex(ishii)
-    decision.to_csv(destino/"decision_por_objetivo.csv")
-    grupos=[dict(escenario=e,grupo=g,modelo=c,**metricas(t,c)) for (e,g),t in pred.groupby(["escenario","grupo"])
-            for c in ["mediana","regla"]]
-    pd.DataFrame(grupos).to_csv(destino/"condiciones.csv",index=False)
-    x,tipo,_,meta,original=cargar()
-    info=[]
-    for y in tipo[tipo.eq("intracellular")].index:
-        if y not in original:continue
-        ids=meta.index[meta.cohorte.eq("Ishii_principal")]
-        obs=x.loc[ids,y].notna()
-        for nombre,cols in [("metabolito",tipo.index[tipo.eq("intracellular")].difference([y])),
-                            ("proteina",tipo.index[tipo.eq("proteina")])]:
-            a=x.loc[ids,cols].notna()
-            pares=a.loc[obs].sum()
-            falta=original.loc[ids,y].isna()
-            info.append(dict(objetivo=y,tipo=nombre,observados=int(obs.sum()),huecos=int(falta.sum()),
-                             atributos_4_pares=int((pares>=4).sum()),atributos_7_pares=int((pares>=7).sum()),
-                             huecos_con_atributo=int(a.loc[falta,pares>=4].any(axis=1).sum())))
-    pd.DataFrame(info).to_csv(destino/"disponibilidad_objetivos.csv",index=False)
-    atributos=[]
-    for row in coef[coef.modelo.str.startswith("ols/")].itertuples():
-        for a,r,n in zip(json.loads(row.atributos),json.loads(row.rho_train),json.loads(row.pares)):
-            atributos.append((row.escenario,row.objetivo,row.modelo,a,row.fold,r,n))
-    sel=pd.DataFrame(atributos,columns=["escenario","objetivo","modelo","atributo","fold","rho","pares"])
-    if len(sel):
-        est=sel.groupby(["escenario","objetivo","modelo","atributo"]).agg(bloques=("fold","nunique"),
-                            rho_min=("rho","min"),rho_max=("rho","max"),pares_min=("pares","min"))
-        est["frecuencia_sobre_5"]=est.bloques/5
-        est["cambio_signo"]=est.rho_min*est.rho_max<0
-        est.to_csv(destino/"estabilidad.csv.gz")
-    # Smearing de Duan se estima en cada entrenamiento, nunca con el residual externo.
-    ols=[c for c in modelos if c.startswith("ols/")]
-    ext=pred.melt(id_vars=["muestra","escenario","fold","objetivo","verdad","grupo"],value_vars=ols,var_name="modelo",value_name="centro").dropna(subset=["centro"])
-    ext=ext.merge(coef[["escenario","fold","objetivo","modelo","factor_media"]],on=["escenario","fold","objetivo","modelo"],validate="many_to_one")
-    ext["media"]=ext.centro*ext.factor_media
-    ext["residuo_mM"]=ext.centro-ext.verdad
-    ext.to_csv(destino/"residuos_externos.csv.gz",index=False)
-    cambios=ext.assign(sesgo_centro=ext.residuo_mM,sesgo_media=ext.media-ext.verdad).groupby(["escenario","modelo"])[["sesgo_centro","sesgo_media"]].mean()
-    cambios.to_csv(destino/"inversion.csv")
-    g=ext[(ext.objetivo=="comun:pep")&(ext.escenario=="A")&(ext.modelo=="ols/met/1/explorar")]
-    fig,axes=plt.subplots(1,2,figsize=(9,4),layout="constrained")
-    axes[0].scatter(g.verdad,g.centro);axes[1].scatter(g.centro,g.residuo_mM)
-    if len(g):
-        maximo=max(g.verdad.max(),g.centro.max());axes[0].plot([0,maximo],[0,maximo],"k--")
-    axes[0].set(xlabel="PEP observado (mM)",ylabel="PEP predicho fuera de grupo (mM)")
-    axes[1].axhline(0,color="black");axes[1].set(xlabel="Predicción (mM)",ylabel="Predicción − observación (mM)")
-    fig.savefig(destino/"residuos.png",dpi=140);plt.close(fig)
+def comparar(valid, largo, diagnosticos, destino):
+    datos = largo.reset_index()
+    candidatos = {c: a.set_index("muestra") for c, a in datos.groupby("id")}
+    comun = valid[["verdad_mM", "grupo", "bloque"]].join(
+        datos.pivot(index="muestra", columns="id", values="pred_mM"))
+    radios = datos.pivot(index="muestra", columns="id", values="radio90_mM")
+    atributos = {(r.bloque, r.id): tuple(r.atributos) for r in diagnosticos.itertuples()}
+    modelos = [dict(id="jerarquia", **metricas(valid))]
+    fuentes, paneles = [], []
+
+    def contraste(alt, ref, pregunta, tabla=comun):
+        d = parear(tabla, alt, ref)
+        ans = dict(alternativa=alt, referencia=ref, contraste=pregunta, **d)
+        ans["estado"] = "comparable" if d["n_comunes"] else "sin_observaciones_comunes"
+        if alt in tabla and ref in tabla and alt in radios and ref in radios:
+            ids = tabla.index[tabla[alt].notna() & tabla[ref].notna()
+                             & radios[alt].reindex(tabla.index).notna()
+                             & radios[ref].reindex(tabla.index).notna()]
+            ans["n_intervalos_comunes"] = len(ids)
+            for col, clave in [(alt, "alt"), (ref, "ref")]:
+                v, r, y = tabla.loc[ids, col], radios.loc[ids, col], tabla.loc[ids, "verdad_mM"]
+                ans["amplitud_"+clave+"_mM"] = (v+r-(v-r).clip(lower=0)).mean()
+                ans["cobertura_intervalo_"+clave] = ((v-y).abs() <= r).mean()
+            den = len(tabla)
+            ans["delta_cobertura"] = (d["n_alt"]-d["n_ref"])/den if den else np.nan
+        return ans
+
+    for op in OPCIONES:
+        c = op.id
+        tabla = candidatos.get(c, valid.iloc[:0])
+        modelos.append(dict(id=c, fuente=op.fuente, panel=op.panel, metodo=op.metodo,
+                            p=op.p, k=op.k, **metricas(tabla)))
+        if op.fuente == "B":
+            a = op.en("A").id
+            d = contraste(c, a, "seleccion_de_panel_propia_de_cada_fuente")
+            d["predictores_distintos_B"] = json.dumps(sorted(set().union(*(
+                set(atributos.get((i, c), ())) - set(atributos.get((i, a), ())) for i in range(5)))))
+            fuentes.append(d)
+            fuentes.append(contraste(c, "control:"+c, "mismos_predictores_de_B_y_mismo_metodo"))
+        if not op.p:
+            continue
+        paneles.append(contraste(c, MEDIANA.en(op.fuente).id, "metodo_frente_a_mediana"))
+        if op.panel != "C1" and op.p <= 2:
+            ref = Opcion(op.fuente, "C1", op.p, op.metodo, op.k).id
+            paneles.append(contraste(c, ref, "familia_distinta_mismo_numero_y_metodo"))
+        if op.panel in BASE_PANEL:
+            ref = Opcion(op.fuente, BASE_PANEL[op.panel], op.p-1, op.metodo, op.k).id
+            folds = [i for i in range(5) if len(atributos.get((i, ref), ())) == op.p-1
+                     and set(atributos[(i, ref)]) < set(atributos.get((i, c), ()))]
+            paneles.append(contraste(c, ref, "agregar_familia_con_predictores_base_identicos",
+                                     comun[comun.bloque.isin(folds)]))
+    modelos = pd.DataFrame(modelos)
+    modelos.to_csv(destino/"comparacion_modelos.csv", index=False)
+    pd.DataFrame(fuentes).to_csv(destino/"comparacion_fuentes.csv", index=False)
+    pd.DataFrame(paneles).to_csv(destino/"comparacion_atributos.csv", index=False)
+    por_grupo = []
+    for campo in ["grupo", "bloque"]:
+        for nombre, sub in valid.groupby(campo):
+            por_grupo.append(dict(nivel=campo, condicion=nombre, **metricas(sub)))
+    pd.DataFrame(por_grupo, columns=["nivel", "condicion", *metricas(valid)]).to_csv(
+        destino/"estabilidad_validacion.csv", index=False)
+    return modelos
 
 
-def catalogo_final(destino, pred):
-    """Congela un orden por objetivo sin escribir estimaciones de faltantes reales."""
-    from .estudio import evaluar, seleccionar
-    from threadpoolctl import threadpool_limits
+def estabilidad_coeficientes(fichas):
+    filas = []
+    for f in fichas.to_dict("records"):
+        if not isinstance(f.get("coef"), list):
+            continue
+        for c, coef in zip(["intercepto"]+f["atributos"], f["coef"]):
+            filas.append((f["id"], f["bloque"], c, coef))
+    tabla = pd.DataFrame(filas, columns=["id", "bloque", "atributo", "coef_z"])
+    return tabla.groupby(["id", "atributo"]).coef_z.agg(["count", "min", "max", "std"]).reset_index()
 
-    x, tipo, etiquetas, meta, original = cargar()
-    principal = meta.index[meta.cohorte.eq("Ishii_principal")]
-    gerosa = meta.index[meta.dataset_id.eq("MMC2")]
-    decision = pd.read_csv(destino/"decision_por_objetivo.csv").set_index("objetivo")
-    tipos = tipo.map(lambda v: "met" if v in ("intracellular","extracellular") else
-                     "prot" if v=="proteina" else "flujo" if v.startswith("flujo") else "otro")
-    from .matriz import RAIZ
-    etiquetas = etiquetas.astype(str).str.lower()
-    for p in pd.read_csv(RAIZ/"auditoria/homologacion_maestra.csv").query("fila_elegida_ishii==True").itertuples():
-        etiquetas["comun:"+p.metabolito]=p.original_label.lower()
-    partes=[]
-    with threadpool_limits(limits=1):
-        for esc,train in [("A",principal),("B",principal.append(gerosa))]:
-            ys=decision.index[decision.escenario_recomendado.eq(esc)]
-            if not len(ys):continue
-            t=pred[pred.escenario.eq(esc)&pred.objetivo.isin(ys)].rename(columns={"fold":"interno"})
-            reglas=seleccionar(t)
-            # Consulta de entrenamiento solo para construir fichas; se descartan sus predicciones.
-            _,fichas=evaluar(x,tipos,etiquetas.to_numpy(),train,principal[:1],principal,
-                             x.columns.get_indexer(ys),True)
-            f=reglas.merge(fichas,on=["objetivo","modelo"],validate="one_to_one")
-            iqr=original.loc[principal,ys].quantile(.75)-original.loc[principal,ys].quantile(.25)
-            f=f[(f.radio<=2*f.objetivo.map(iqr))&f.objetivo.map(iqr).gt(0)].copy()
-            f["escenario"]=esc
-            partes.append(f)
-    fin=pd.concat(partes,ignore_index=True) if partes else pd.DataFrame(columns=["objetivo","modelo","ganancia"])
-    fin=fin.assign(control=fin.modelo.eq("mediana")).sort_values(
-        ["objetivo","control","ganancia","modelo"],ascending=[True,True,False,True])
-    fin["orden"]=fin.groupby("objetivo").cumcount()+1
-    fin.to_csv(destino/"catalogo_final.csv.gz",index=False)
-    decision["opciones_ajustadas"]=decision.index.map(fin.objetivo.value_counts()).fillna(0).astype(int)
-    decision["escenario_validacion"]=decision.escenario_recomendado
-    decision.loc[decision.opciones_ajustadas.eq(0),"escenario_recomendado"]="abstencion"
-    decision.to_csv(destino/"decision_por_objetivo.csv")
+
+def guardar(fig, destino, nombre):
+    fig.tight_layout()
+    fig.savefig(destino/(nombre+".png"), dpi=120, bbox_inches="tight")
+    plt.close(fig)
+
+
+def figura_original(destino, y, serie, rank):
+    destino.mkdir(exist_ok=True)
+    fig, (a, b) = plt.subplots(1, 2, figsize=(9, 3.8))
+    for fuente, g in serie.groupby("cohorte"):
+        obs = g.observado_mM.dropna()
+        if len(obs):
+            a.plot(obs.index, obs, "o", ms=4, label=fuente)
+    a.set(title=y+" · mediciones", ylabel="Concentración (mM)")
+    a.tick_params(axis="x", labelrotation=90, labelsize=6)
+    if a.lines:
+        a.legend(fontsize=7)
+    r = rank[rank.admisible_exploratorio].head(7).sort_values("puntaje")
+    if len(r):
+        b.barh(np.arange(len(r)), r.rho, color=np.where(r.rho>0, "#18746a", "#b7683d"))
+        b.set_yticks(np.arange(len(r)), [str(v)[:30] for v in r.etiqueta], fontsize=8)
+    b.set(xlim=(-1.05, 1.05), xlabel="Spearman (exploratorio)", title="Predictores con mayor puntaje")
+    guardar(fig, destino, "serie_y_asociaciones")
+
+
+def figuras(destino, serie, valid, modelos):
+    fig, axes = plt.subplots(2, 2, figsize=(9, 7))
+    a, b, d, e = axes.ravel()
+    v = valid.dropna(subset=["pred_mM"])
+    if len(v):
+        a.scatter(v.verdad_mM, v.pred_mM, color="#18746a")
+        top = max(v.verdad_mM.max(), v.pred_mM.max())
+        a.plot([0, top], [0, top], "k--", lw=1)
+        b.bar(np.arange(len(v)), v.pred_mM-v.verdad_mM, color="#40587e")
+        b.axhline(0, color="black", lw=1)
+    else:
+        a.text(.5,.5,"Sin predicciones externas",ha="center",transform=a.transAxes)
+    a.set(xlabel="Medición oculta (mM)", ylabel="Predicción externa (mM)")
+    b.set(xlabel="Consulta con respuesta", ylabel="Predicción − medición (mM)")
+    for metodo, sub in modelos.dropna(subset=["MAE_mM"]).groupby("metodo"):
+        d.scatter(sub.cobertura, sub.MAE_mM, s=15, alpha=.7, label=metodo)
+    if d.collections:
+        d.legend(fontsize=7)
+    d.set(xlim=(-.03,1.03), xlabel="Fracción de mediciones con respuesta", ylabel="MAE (mM)")
+    s = serie[serie.cohorte.eq("Ishii_principal")]
+    for estado, color in [("experimental","#18746a"), ("estimacion_especifica","#ba5038"),
+                          ("sustitucion_general","#735fa0")]:
+        sub = s[s.estado.eq(estado)]
+        if len(sub):
+            ix = s.index.get_indexer(sub.index)
+            e.scatter(ix, sub.final_mM, color=color, label=estado, s=17)
+            if estado != "experimental":
+                e.vlines(ix, sub.inferior_mM, sub.superior_mM, color=color, alpha=.55)
+    if e.collections:
+        e.legend(fontsize=7)
+    e.set(xlabel="Cultivo Ishii (orden de la tabla)", ylabel="Concentración e intervalo (mM)")
+    guardar(fig, destino, "validacion_e_imputacion")
+    fig, (a, b) = plt.subplots(1, 2, figsize=(8, 3.2))
+    for col, label in [("observado_mM","Antes"), ("final_mM","Después")]:
+        v = np.sort(s[col].dropna())
+        if len(v):
+            a.step(v, np.arange(1,len(v)+1)/len(v), where="post", label=label)
+    if a.lines:
+        a.legend()
+    a.set(xlabel="Concentración Ishii (mM)", ylabel="Fracción acumulada")
+    b.bar(["Antes","Después"], [s.observado_mM.isna().sum(),s.final_mM.isna().sum()],
+          color=["#435d7a","#18746a"])
+    b.set(ylabel="Cultivos sin concentración")
+    guardar(fig, destino, "antes_y_despues")
+
+
+def informe(d, y, p, resumen, stats, plan, contribuciones, aviso):
+    def fmt(v):
+        return f"{v:.4g}" if np.isfinite(v) else "no estimable"
+    n = len(p)
+    imp = p.estado.isin(["estimacion_especifica", "sustitucion_general"])
+    texto = [f"# {y} · informe individual", "",
+             f"En {n} cultivos principales hay {p.observado_mM.count()} concentraciones originales "
+             f"y {p.candidata.sum()} ausencias candidatas. Se completaron {imp.sum()}: "
+             f"{p.estado.eq('estimacion_especifica').sum()} estimaciones con predictores y "
+             f"{p.estado.eq('sustitucion_general').sum()} sustituciones generales.", "",
+             f"La jerarquía respondió a {int(resumen['n'])} de {int(resumen['intentos'])} mediciones "
+             f"ocultas. MAE: {fmt(resumen['MAE_mM'])} mM; RMSE: {fmt(resumen['RMSE_mM'])} mM; "
+             f"sesgo (predicción menos medición): {fmt(resumen['sesgo_mM'])} mM. "
+             f"Cobertura del intervalo entre respuestas: {fmt(resumen['cobertura_intervalo'])}.", "",
+             "Orden reajustado: "+(" → ".join(r["id"] for r in plan) or "abstención")+".",
+             "El rendimiento externo corresponde al procedimiento de selección completo. "
+             "La regla reajustada en todos los cultivos puede ser distinta de las reglas de cada bloque.", "",
+             aviso, "", "## Qué información aportó", ""]
+    for titulo, conclusion in contribuciones.items():
+        texto.append(f"- {titulo}: {conclusion}")
+    s = stats[stats.escala.eq("mM")].set_index("etapa")
+    texto.extend(["", f"La SD pasó de {fmt(s.at['pre','sd'])} a {fmt(s.at['post','sd'])} mM. "
+                  f"Sin estimaciones fuera del rango observado sería {fmt(s.iloc[2].sd)} mM. "
+                  "La semejanza de distribuciones no valida las estimaciones.",
+                  "", "Las no detecciones no tienen una verdad experimental conocida. Una asociación "
+                  "puede reflejar la condición o el método de medición; pocas perturbaciones limitan "
+                  "la precisión de la evaluación. Los intervalos son empíricos, no posteriores bayesianos.",
+                  "", "![Validación e imputación](figuras/validacion_e_imputacion.png)"])
+    (d/"informe.md").write_text("\n".join(texto)+"\n", encoding="utf-8")

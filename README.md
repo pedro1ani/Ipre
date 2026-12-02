@@ -1,58 +1,63 @@
-# IPre · ¿Cuándo se puede estimar un metabolito de *E. coli*?
+# IPre · ¿Cómo imputar una serie intracelular de *E. coli*?
 
-El proyecto reconstruye concentraciones intracelulares faltantes de Ishii a partir de mediciones disponibles en el mismo cultivo. Pregunta qué predictores aportan, cuándo ayuda incorporar condiciones de Gerosa y cuándo es preferible dejar una celda vacía. Se evalúa la capacidad predictiva ocultando mediciones originales antes de aplicar una regla a no detecciones reales.
+El usuario indica un metabolito o un identificador de serie. El protocolo pregunta **qué datos medidos permiten estimar sus concentraciones faltantes, con qué método y en qué cultivos hay evidencia para hacerlo**. Para responder, oculta concentraciones conocidas de Ishii, compara métodos sobre las mismas mediciones y evalúa en perturbaciones que no participaron en la selección. Solo después trata las no detecciones reales. Las concentraciones experimentales se conservan en mM.
 
-**Entrada principal:** [notebook ejecutado: el recorrido del fumarato](notebooks/analisis.ipynb). Sigue dos casos: una concentración conocida que se oculta en KO17 para medir el error y una no detección real en KO04. [Método y diagrama de decisión](METODO.md) · [validación externa](resultados/estudio/README.md) · [aplicación y cobertura por objetivo](resultados/final/README.md).
+**[Abrir el notebook principal](notebooks/analisis.ipynb)** · [Criterios de selección, intervalos y límites](METODO.md).
 
-## Qué se puede concluir
+## Ejecutar un objetivo
 
-| Resultado | Evidencia | Interpretación |
-|---|---|---|
-| ¿Añadir Gerosa mejora el error? | En 2.655 celdas respondidas por ambos escenarios, MAE de 0,2045 mM con Ishii y 0,2012 mM con Ishii + MMC2. B mejoró en dos de cinco bloques. | Se decide por objetivo. El escenario B se recomienda para ADP y AMP cíclico; solo una imputación real necesitó B. |
-| ¿Aportan las proteínas? | En las mismas 561 consultas, el modelo simple metabólico obtuvo 0,2062 mM de MAE frente a 0,2441 del panel metabólico + proteico exploratorio. | Las corridas proteicas tienen escaso solapamiento. Ninguna regla que acabó completando huecos usó proteínas. Esto no descarta asociación biológica. |
-| ¿Cuánto se completó? | 123 de 3.624 candidatas en 30 cultivos: 92 estimaciones específicas y 31 sustituciones por mediana, correspondientes a 25 señales. | Las 4.206 mediciones intracelulares originales siguen intactas. La cobertura sobre candidatos es 3,39 %; sobre los 13.164 faltantes iniciales, 0,93 %. |
-| ¿Cómo afecta el resultado a la distribución? | Para fumarato: 23 mediciones + 7 estimaciones. La media pasó de 0,05927 a 0,05961 mM; la SD de 0,02175 a 0,01991 mM. | En 20 de las 25 señales modificadas bajó la SD. Cuatro predicciones quedan fuera del rango observado; se conservan marcadas y se comparan los resultados con y sin ellas. |
+Con Python 3.12, desde la raíz del repositorio:
 
-![Fumarato antes y después; sensibilidad de la dispersión a las cuatro estimaciones marcadas](resultados/final/sensibilidad.png)
+```bash
+python -m venv .venv
+# Linux/macOS: source .venv/bin/activate
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m ipre "succinato"
+```
 
-## Cómo funciona
+En el notebook solo se cambia la celda `objetivo = "comun:fum"` y se ejecutan todas las celdas. En terminal, `python -m ipre --buscar malato` muestra opciones sin entrenar. Por ejemplo, malato de Ishii y L-malato de Gerosa tienen identificadores distintos: buscar por nombre no los homologa. En una terminal interactiva se pide el ID si el nombre es ambiguo. En ejecución desatendida, usa el ID exacto. No es necesario elegir la fuente, el método ni los hiperparámetros.
 
-1. **Matriz y fuentes.** Las filas son 34 cultivos de Ishii (30 principales y cuatro WT de otras diluciones) y ocho condiciones estacionarias de Gerosa (MMC2). Las 1.750 columnas comparables distinguen analito, ensayo y, para proteínas y ARNm, serie instrumental. El análisis de asociaciones añade dos covariables experimentales. Las bases SQLite se abren en modo de lectura; el libro Ishii aporta ensayos complementarios. Solo 20 pares intracelulares tienen identidad documentada para compartir columna. Nunca se empareja un cultivo de Ishii con uno de Gerosa.
-2. **Unidades y escala de entrenamiento.** Las concentraciones de Ishii están en mM. En Gerosa se divide la medición publicada en µmol/g de peso seco por 2,3 mL/g para obtener mM. Se aplica ln a concentraciones y abundancias positivas: las diferencias pasan a representar razones y la inversión recupera unidades interpretables. No se añade pseudoconteo. Flujos y tasas conservan el signo. StandardScaler se ajusta por columna solo en entrenamiento; no elimina diferencias entre técnicas o condiciones.
-3. **Asociaciones y predictores.** Spearman usa observaciones emparejadas. Para cada par se conserva el número de observaciones por fuente; un coeficiente alto con pocos pares es evidencia débil. El mapa global es descriptivo. Dentro de cada partición se repite la selección según correlación, soporte, disponibilidad en Ishii y redundancia. La comparación se hace entre paneles metabólicos, proteicos, mixtos y con otras variables.
-4. **Modelos y validación.** Se evalúan regresiones simples y múltiples, mediana, KNN3 e iterativo con Bayesian Ridge. Las pruebas son individuales sobre 4.206 concentraciones positivas de los 30 cultivos principales. Cinco bloques externos separan perturbaciones completas; tres internos seleccionan las opciones. A entrena con Ishii y B añade MMC2, manteniendo las mismas verdades. Se comparan error en mM, sesgo, cobertura, estabilidad entre grupos y error en celdas comunes.
-5. **Aplicación y abstención.** Solo se consideran no detecciones autorizadas en los 30 cultivos, con identidad admisible y modelo validado. El catálogo fija el orden, se comprueba el soporte disponible y se exige un intervalo empírico admisible. La predicción central se recupera como exp(media_log + escala_log × z). No se encadenan imputaciones. Una mediana queda identificada como sustitución general. Para cada ausencia registrada se guarda la estimación trazable o el motivo de abstención.
+`python -m ipre preparar` exporta la infraestructura común en `resultados/preparacion/`; es opcional. El estudio individual lee las fuentes originales directamente. Para reproducir el notebook y las pruebas:
 
-![Disponibilidad por muestra y serie](resultados/disponibilidad.png)
+```bash
+jupyter execute notebooks/analisis.ipynb --timeout=600
+python -m unittest discover -s tests -v
+```
 
-## Reproducir desde una copia limpia
+## Experimento y unidad de análisis
 
-Con **Python 3.12**, desde la raíz del repositorio, crear un entorno virtual y activarlo. En Windows PowerShell se activa con `.venv\Scripts\Activate.ps1`; en Linux/macOS con `source .venv/bin/activate`.
+Hay **42 filas**: 30 cultivos principales Ishii para validación y aplicación, cuatro WT a otras diluciones para descripción y ocho condiciones estacionarias MMC2 que pueden añadirse al entrenamiento. Ninguna condición de Gerosa se empareja artificialmente con un cultivo de Ishii. Las **1.750 series** más dos covariables conservan la distinción entre molécula, compartimento, ensayo y corrida. El buscador abarca **602 series intracelulares distintas**: 579 de Ishii y 43 de MMC2, con 20 compartidas. Una serie exclusiva de MMC2 se puede describir, pero no tiene verdades Ishii con las que validar este uso.
 
-    python -m venv .venv
-    # Activar el entorno antes de instalar
-    python -m pip install -r requirements.txt
-    jupyter execute notebooks/analisis.ipynb --inplace --timeout=1800
-    python -m unittest discover -s tests
+Las fuentes incluyen metabolitos intra y extracelulares, proteínas, ARNm, flujos, intercambios, tasas y condiciones. Los valores originales de Gerosa en µmol/g de peso seco se dividen por 2,3 mL/g para obtener mM. No se usan cocientes con glucosa. MMC3 y MMC4 se conservan para consulta documental; no aportan automáticamente cultivos ni predictores. [Inventario y homologación](auditoria/README.md).
 
-También se puede abrir el notebook en VS Code o Jupyter y elegir el intérprete del entorno. El notebook reconstruye cada etapa si falta su producto local. Tras cambiar fuentes, parámetros o código, fijar **recalcular = True** en la primera celda. Para ejecutar sin notebook, los comandos equivalentes son:
+## Cómo se toma la decisión
 
-    python -m ipre
-    python -m ipre.estudio
-    python -m ipre.completar
+1. **Caracterizar.** El informe separa mediciones, no detecciones y ausencias por diseño. Muestra distribución, soporte por grupo y disponibilidad de cada familia en los cultivos donde falta el objetivo.
+2. **Proponer predictores.** Se aplica ln a concentraciones y abundancias positivas. Flujos y tasas conservan su signo. Dentro de cada entrenamiento se ajusta `StandardScaler` y se vuelve a calcular el vector de Spearman del objetivo. Cuentan la magnitud de la asociación, sus pares medidos, la disponibilidad y la redundancia. El vector exploratorio de todas las filas no decide qué entra en un ajuste.
+3. **Comparar.** Se prueban mediana, regresiones simples y múltiples, KNN e iterativo con Bayesian Ridge en paneles compatibles de metabolitos, proteínas, flujos, ARNm y otras variables. Para medir el aporte de Gerosa se compara también **el mismo panel y el mismo método**, retirando únicamente sus filas y reajustando la escala. Una configuración sin casos en común queda sin evaluar.
+4. **Validar la decisión.** En cada uno de los cinco bloques externos, tres particiones internas eligen fuente, panel, método y alternativas. Se consideran MAE pareado en mM, cobertura, estabilidad entre perturbaciones, número de predictores e incertidumbre. La prueba externa evalúa la jerarquía entera, incluidas las abstenciones.
+5. **Aplicar.** Se repite la selección interna con los 30 cultivos. Cada hueco autorizado recibe la primera opción validada que puede responder con información medida. Se distinguen estimación específica, mediana general y abstención. Las estimaciones no se convierten en predictores de otra celda.
 
-## Dónde está cada componente
+## Objetivos de comprobación
 
-| Ruta | Contenido |
+Las pruebas reproducen el flujo para fumarato, PEP, succinato, AMP cíclico, 2-oxoglutarato y NADH, y comprueban qué sucede con una serie exclusiva de Gerosa y una sin mediciones útiles. Estos casos cubren distintas disponibilidades de datos, fuentes auxiliares y proteómica. No fijan de antemano el modelo que debe ganar.
+
+En cada informe, «respuestas / mediciones ocultas» indica la cobertura de la jerarquía completa. El MAE se calcula solo sobre esas respuestas y se interpreta junto con cuántos grupos y cultivos representa. Un hueco real no tiene una verdad contra la cual medir el error. El informe distingue las concentraciones estimadas con predictores, las sustituciones generales, las abstenciones y la cobertura observada de sus intervalos.
+
+## Dónde mirar los resultados
+
+Cada serie tiene una carpeta propia, por ejemplo `resultados/objetivos/comun__succ/`. Al ejecutar se generan las tablas detalladas, el informe y las figuras en tu copia. El notebook del repositorio se distribuye sin salidas incrustadas.
+
+| Pregunta | Archivo dentro de la carpeta de la serie |
 |---|---|
-| data/, sources/, auditoria/ | Bases SQLite, fuentes experimentales, evidencia de unidades, metadatos y homologación. |
-| ipre/matriz.py, transformar.py, __main__.py | Integración, máscaras, transformación directa e inversa y salidas de preparación. |
-| ipre/asociaciones.py, regresiones.py, referencias.py | Spearman y soporte, ajuste de regresiones y métodos de referencia. |
-| ipre/estudio.py, informe_estudio.py | Validación agrupada, evaluación pareada y catálogo de reglas. |
-| ipre/completar.py, comparar_final.py | Aplicación, trazabilidad y comparación antes/después, incluidos los valores fuera de rango. |
-| resultados/, resultados/estudio/, resultados/final/ | Resúmenes publicados. Al ejecutar se generan además matrices, registros individuales, estadísticas y figuras. En final/, matriz_final.csv.gz conserva las unidades de cada serie; procedencia_final.csv.gz indica observación, tipo de imputación o causa de ausencia. |
-| notebooks/analisis.ipynb, tests/ | Único notebook y pruebas de integridad, validación, elección de atributos y aplicación. |
+| ¿Qué se midió, dónde y con qué código de ausencia? | `caracterizacion.csv`, `disponibilidad.csv`, `disponibilidad_atributos.csv` |
+| ¿Qué predictores tienen respaldo? | `spearman.csv`, `ajustes_y_predictores.csv.gz`, `estabilidad_coeficientes.csv` |
+| ¿Ayuda otra fuente o una familia adicional? | `comparacion_fuentes.csv`, `comparacion_atributos.csv` |
+| ¿Cuánto se equivoca cada opción y cuánto responde? | `comparacion_modelos.csv`, `predicciones_configuraciones.csv.gz`, `validacion.csv`, `estabilidad_validacion.csv` |
+| ¿Cómo se eligió o descartó cada opción? | `particiones.csv`, `seleccion_por_bloque.csv`, `seleccion_interna_final.csv`, `metodologia_seleccionada.json` |
+| ¿Qué cambió en cada cultivo y en la distribución? | `serie_final.csv`, `imputaciones.csv`, `abstenciones.csv`, `estadisticas_pre_post.csv`, `correlaciones_pre_post.csv`, `informe.md` y `figuras/` |
 
-## Límites de interpretación
+**Arquitectura.** `data/`, `sources/` y `auditoria/` contienen las fuentes y la curación. En `ipre/`, `matriz.py` integra y resuelve identidades; `transformar.py` controla las escalas; `asociaciones.py` construye el vector y los paneles; `regresiones.py` y `referencias.py` ajustan los métodos. `estudio.py` separa grupos y predice, `seleccion.py` elige y calibra la jerarquía, `completar.py` la aplica y `comparar_final.py` e `informe_estudio.py` describen sus efectos. La entrada `__main__.py` y el único notebook llaman al mismo procedimiento. Las pruebas en `tests/` regeneran los casos de aceptación desde las bases originales.
 
-La validación simula ocultamiento de una medición positiva. Una no detección experimental puede depender de la concentración, y no hay un límite de detección cuantificado para convertirla en un valor. En validación externa, los intervalos nominales del 90 % cubrieron el 89,68 % de las respuestas de A y el 89,52 % de B. No conocemos la cobertura real en los huecos sin medición. La decisión definitiva por objetivo requeriría otra cohorte para validarse de forma independiente. Los valores imputados no son réplicas experimentales y sus correlaciones pueden reflejar el propio modelo.
+**Límite experimental.** La validación oculta positivos conocidos; una no detección podría depender de la concentración. Sin límite instrumental cuantificado ni una cohorte independiente, una predicción no se interpreta como medición ni un intervalo empírico como garantía. La similitud de las distribuciones antes y después de imputar tampoco demuestra exactitud.

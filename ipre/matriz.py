@@ -110,3 +110,114 @@ def ensayos_excel(ids):
                                       serie=serie, registro=f"ishii.xlsx:{hoja}:{celda}"))
     libro.close()
     return pd.DataFrame(registros)
+
+
+class Base:
+    """Datos comunes de lectura. Ningún resultado de imputación entra en esta matriz."""
+
+    def __init__(self):
+        from .transformar import transformar
+
+        self.traza, self.meta, self.pares = datos()
+        self.maestro = pd.read_csv(RAIZ / "auditoria/homologacion_maestra.csv")
+        self.fisica = self.traza.pivot(index="muestra", columns="serie_modelo",
+                                       values="comparable").loc[self.meta.index]
+        self.series = (self.traza.drop_duplicates("serie_modelo").set_index("serie_modelo")
+                       .loc[self.fisica.columns, ["tipo", "etiqueta"]].copy())
+        for c in ["dry_cell_weight_g_per_L", "dilution_rate_h_inv"]:
+            self.fisica[c] = self.meta[c]
+            self.series.loc[c] = ["experimental", c]
+        self.x = transformar(self.fisica, self.series.tipo)
+        self.principal = self.meta.index[self.meta.cohorte.eq("Ishii_principal")]
+        self.gerosa = self.meta.index[self.meta.dataset_id.eq("MMC2")]
+        self.series["familia"] = self.series.tipo.map(familia)
+        self.objetivos = self.series.index[self.series.tipo.eq("intracellular")]
+        self.fichas = (self.traza.loc[self.traza.tipo.eq("intracellular"),
+                                     ["serie_modelo", "variable", "fuente", "etiqueta", "protocolo"]]
+                       .drop_duplicates().merge(self.maestro[["analyte_id", "nombre_homologado",
+                                                             "id_quimico_externo", "id_modelo", "metabolito",
+                                                             "contraparte_propuesta"]],
+                                                left_on="variable", right_on="analyte_id", how="left",
+                                                validate="many_to_one"))
+        assert self.x.columns.is_unique and self.meta.index.is_unique
+
+    def incompatibles(self, objetivo):
+        # Una segunda lectura del mismo analito no debe revelar el valor ocultado.
+        f = self.fichas
+        obj = f[f.serie_modelo.eq(objetivo)]
+        excluir = {objetivo}
+        for campo in ["etiqueta", "nombre_homologado", "id_quimico_externo", "id_modelo"]:
+            valores = obj[campo].dropna().astype(str).str.casefold()
+            excluir.update(f.loc[f[campo].astype("string").str.casefold().isin(valores), "serie_modelo"])
+        excluir.update(self.series.index[self.series.etiqueta.astype(str).str.casefold().isin(
+            obj.etiqueta.str.casefold())])
+        return excluir
+
+
+def familia(tipo):
+    if tipo in ("intracellular", "extracellular"):
+        return "metabolitos"
+    if tipo.startswith("flujo") or tipo == "intercambio":
+        return "flujos"
+    return {"proteina": "proteinas", "ARNm": "ARNm"}.get(tipo, "otras")
+
+
+def buscar(base, consulta):
+    import unicodedata
+
+    def normalizar(texto):
+        return "".join(c for c in unicodedata.normalize("NFKD", str(texto).casefold())
+                       if not unicodedata.combining(c)).strip()
+
+    f = base.fichas.copy()
+    q = normalizar(consulta)
+    if not q:
+        raise ValueError("Indica un nombre o identificador de serie intracelular.")
+    ids = f.serie_modelo.str.casefold().eq(q) | f.variable.str.casefold().eq(q)
+    alias = {"fumarato": "fumarate", "succinato": "succinate",
+             "fosfoenolpiruvato": "phosphoenolpyruvate", "malato": "malate",
+             "citrato": "citrate", "adenina": "adenine", "piruvato": "pyruvate",
+             "glucosa-6-fosfato": "g6p", "fructosa-6-fosfato": "f6p",
+             "ribulosa-5-fosfato": "ru5p-d"}
+    if not ids.any():
+        termino = alias.get(q, q)
+        campos = f[["serie_modelo", "variable", "etiqueta", "nombre_homologado",
+                    "id_modelo", "id_quimico_externo", "contraparte_propuesta"]].fillna("").map(normalizar)
+        ids = campos.eq(termino).any(axis=1)
+        if not ids.any():
+            ids = campos.apply(lambda s: s.str.contains(termino, regex=False)).any(axis=1)
+        # Una contraparte propuesta sirve para mostrar opciones, nunca para unir columnas.
+        claves = set(f.loc[ids, "contraparte_propuesta"].dropna()) | set(f.loc[ids, "metabolito"].dropna())
+        ids |= f.contraparte_propuesta.isin(claves) | f.metabolito.isin(claves)
+    return f[f.serie_modelo.isin(f.loc[ids, "serie_modelo"])][
+        ["serie_modelo", "etiqueta", "protocolo", "fuente", "variable"]].drop_duplicates()
+
+
+def resolver(base, consulta, preguntar=None):
+    opciones = buscar(base, consulta)
+    series = opciones.serie_modelo.unique()
+    if len(series) != 1:
+        mensaje = ("Ninguna serie coincide." if not len(series) else
+                   "Hay varias series. Indica su identificador analítico:\n" +
+                   opciones.to_string(index=False))
+        if len(series) > 1 and preguntar is not None:
+            elegido = preguntar(mensaje+"\nID de la serie: ").strip()
+            if elegido in series:
+                return elegido
+        raise ValueError(mensaje)
+    return series[0]
+
+
+def identidad(base, objetivo):
+    if objetivo.startswith("comun:"):
+        return "homologada"
+    f = base.maestro[base.maestro.analyte_id.eq(objetivo)]
+    if f.empty or not objetivo.startswith("ISHII:"):
+        return "identidad_fuente"
+    r = f.iloc[0]
+    if (r.composite or "+" in r.original_label or r.nombre_repetido_en_base
+            or r.original_label.startswith(("Divalent ion", "?"))
+            or r.original_label in {"Glycerophosphorate", "Keramine"}
+            or r.source_row in {52, 132, 133, 524}):
+        return "requiere_revision"
+    return "nominal_Ishii"

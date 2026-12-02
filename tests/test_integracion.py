@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 
 from ipre.matriz import datos
-from ipre.transformar import preparar_particion
+from ipre.transformar import a_mM, estandarizar, transformar
 
 
 class Integracion(unittest.TestCase):
@@ -20,17 +20,17 @@ class Integracion(unittest.TestCase):
         np.testing.assert_allclose(g.valor / 2.3, g.comparable, equal_nan=True)
 
     def test_mascara_y_escala(self):
-        x = pd.DataFrame({"a": [1., 2., 1e9], "b": [0., -2., 7.], "c": [2., 4., np.nan]})
-        mask = pd.DataFrame([[True, False, False]], index=[2], columns=x.columns)
-        def ajustar():
-            return preparar_particion(x, [0, 1], [2], mask)
-        e, z, q = ajustar()
-        self.assertTrue(q.isna().all().all())
-        np.testing.assert_allclose(e.inverse_transform(z)[["a", "c"]], x.loc[[0, 1], ["a", "c"]])
+        x = pd.DataFrame({"a": [1., 2., 1e9], "b": [0., -2., 7.], "f": [-2., 0., 5.]})
+        tipos = pd.Series({"a":"intracellular", "b":"proteina", "f":"flujo"})
+        log = transformar(x, tipos)
+        self.assertTrue(log.b.iloc[:2].isna().all())
+        np.testing.assert_array_equal(log.f, x.f)
+        z, mu, sd = estandarizar(log, [0,1])
+        np.testing.assert_allclose(a_mM(z.a, mu.a, sd.a), x.a)
         x.loc[2, "a"] = 999.
-        pd.testing.assert_frame_equal(e.parametros, ajustar()[0].parametros)
-        with self.assertRaises(ValueError):
-            preparar_particion(x, [0, 1, 2], [2], mask)
+        _, m2, s2 = estandarizar(transformar(x, tipos), [0,1])
+        pd.testing.assert_series_equal(mu, m2)
+        pd.testing.assert_series_equal(sd, s2)
 
     def test_integridad_sqlite_y_homologacion(self):
         import hashlib

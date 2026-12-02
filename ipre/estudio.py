@@ -1,214 +1,182 @@
-"""Validación anidada por perturbación: python -m ipre.estudio."""
-import json
-import math
-import warnings
-from concurrent.futures import ProcessPoolExecutor
-from pathlib import Path
+"""El ajuste y las consultas de una partición solo manejan un objetivo."""
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
-from scipy.stats import t as student
-from sklearn.exceptions import ConvergenceWarning
 from sklearn.model_selection import GroupKFold
-from threadpoolctl import threadpool_limits
 
-from .asociaciones import cargar, estandarizar, mapa, rho_y_pares
-from .matriz import RAIZ
-from .referencias import referencias
-from .regresiones import ajustar
+from .asociaciones import paneles, vector
+from .referencias import estimar
+from .transformar import a_mM, estandarizar
 
-CARPETA = RAIZ/"resultados"/"estudio"
-PANELES = {"met": ("met",), "prot": ("prot",), "flujo": ("flujo",),
-           "mixto": ("met","prot"), "ampliado": ("met","prot","otro")}
-# Dos políticas de cribado se comparan internamente; no son pruebas de significancia.
-POLITICAS = {"explorar": (4, 0.), "exigir": (7, .5)}
+FAMILIAS = {
+    "C1": ("metabolitos",), "C2": ("proteinas",), "C3": ("flujos",),
+    "C4": ("ARNm",), "C5": ("otras",), "C6": ("metabolitos", "proteinas"),
+    "C7": ("metabolitos", "flujos"), "C8": ("metabolitos", "ARNm"),
+    "C9a": ("metabolitos", "proteinas", "flujos"),
+    "C9b": ("metabolitos", "ARNm", "otras"),
+}
+METODOS = [("ols", 0), ("knn", 3), ("knn", 5), ("iterativo", 0)]
+
+
+@dataclass(frozen=True, order=True)
+class Opcion:
+    fuente: str
+    panel: str
+    p: int
+    metodo: str
+    k: int = 0
+
+    @property
+    def id(self):
+        return f"{self.fuente}/{self.panel}/{self.metodo}/{self.p}" + (f"/k{self.k}" if self.k else "")
+
+    def en(self, fuente):
+        return Opcion(fuente, self.panel, self.p, self.metodo, self.k)
+
+
+def opciones():
+    for fuente in ["A", "B"]:
+        yield Opcion(fuente, "C0", 0, "mediana")
+        for panel, familias in FAMILIAS.items():
+            for p in ([1, 2] if len(familias) == 1 else [len(familias)]):
+                for metodo, k in METODOS:
+                    yield Opcion(fuente, panel, p, metodo, k)
+
+
+OPCIONES = tuple(opciones())
+POR_ID = {o.id: o for o in OPCIONES}
+MEDIANA = Opcion("A", "C0", 0, "mediana")
 
 
 def particiones(ids, grupos, n):
-    for a,b in GroupKFold(n_splits=n).split(ids, groups=grupos.loc[ids]):
-        train, test = ids[a], ids[b]
-        assert set(grupos.loc[train]).isdisjoint(grupos.loc[test])
-        yield train, test
+    for a, b in GroupKFold(n_splits=n).split(ids, groups=grupos.loc[ids]):
+        tr, te = ids[a], ids[b]
+        if not set(grupos.loc[tr]).isdisjoint(grupos.loc[te]):
+            raise ValueError("Una perturbación aparece en ambos conjuntos")
+        yield tr, te
 
 
-def candidatos(r, n, disponibilidad, y, tipos, etiquetas, minimo, umbral):
-    admitido = (n[y]>=minimo) & np.isfinite(r[y]) & (abs(r[y])>=umbral)
-    admitido &= (etiquetas != etiquetas[y])
-    admitido[y] = False
-    # La penalización de soporte evita premiar un rho extremo basado en muy pocos pares.
-    score = abs(r[y])*np.sqrt(n[y])*disponibilidad
-    orden = np.argsort(-score,kind="stable")
-    return {k:[int(i) for i in orden if admitido[i] and tipos[i]==k and disponibilidad[i]>0]
-            for k in ("met","prot","flujo","otro")}
+@dataclass
+class Ajustes:
+    pred: pd.DataFrame
+    fichas: dict = field(default_factory=dict)
+    soporte: dict = field(default_factory=dict)
 
 
-def elegir(lista, y, r, n, bloques, minimo, numero):
-    if len(bloques)>numero:
-        return []
-    elegidos=[]
-    for k in range(numero):
-        opciones = lista[bloques[k % len(bloques)]]
-        for i in opciones:
-            if i not in elegidos and all(n[i,j]>=minimo and np.isfinite(r[i,j])
-                                         and abs(r[i,j])<.90 for j in elegidos):
-                elegidos.append(i); break
-        else:
-            return []
-    return elegidos
-
-
-def evaluar(x,tipo,etiqueta,train,test,base,objetivos,diagnostico=False):
-    # Ningún predictor se construye con otras mediciones ocultas: máscara individual por objetivo.
-    z,mu,sd=estandarizar(x,train)
-    Z=z.loc[train].to_numpy(); Q=z.loc[test].to_numpy()
-    rho,n=rho_y_pares(z.loc[train])
-    r=rho.to_numpy(); nm=np.array(x.columns); tipos=tipo.to_numpy()
-    ish=train.isin(base)
-    paquetes=[]; fichas=[]
-    for y in objetivos:
-        nombre=nm[y]; v=Z[:,y]; tr=np.isfinite(v)
-        if not tr.any() or nombre not in sd: continue
-        m,s=mu[nombre],sd[nombre]
-        huecos=ish & ~tr
-        disp=np.isfinite(Z[huecos if huecos.any() else ish]).mean(axis=0)
-        valores={}
-        def anotar(clave,pred,cols,detalle=None):
-            with np.errstate(over="ignore",under="ignore"):
-                pred_mM=np.exp(m+s*pred)
-            pred_mM[~np.isfinite(pred_mM)|(pred_mM<=0)]=np.nan
-            valores[clave]=pred_mM
-            if diagnostico:
-                fichas.append(dict(objetivo=nombre,modelo=clave,atributos=json.dumps(nm[cols].tolist()),
-                                  rho_train=json.dumps(r[y,cols].tolist()),pares=json.dumps(n[y,cols].tolist()),
-                                  **(detalle or {})))
-        anotar("mediana",np.repeat(np.median(v[tr]),len(test)),[])
-        for politica,(minimo,umbral) in POLITICAS.items():
-            listas=candidatos(r,n,disp,y,tipos,etiqueta,minimo,umbral)
-            for panel,bloques in PANELES.items():
-                for p in ([1,2] if len(bloques)==1 else [len(bloques)]):
-                    cols=elegir(listas,y,r,n,bloques,minimo,p)
-                    if not cols: continue
-                    ajustado=ajustar(Z[:,cols],v,Q[:,cols],m,s)
-                    if ajustado:
-                        pred,detalle=ajustado
-                        anotar(f"ols/{panel}/{p}/{politica}",pred,cols,detalle)
-            if politica=="explorar" and listas["met"]:
-                cols=listas["met"][:3]
-                a=np.column_stack([v,Z[:,cols]])
-                consulta=np.column_stack([np.full(len(test),np.nan),Q[:,cols]])
-                for key,modelo in referencias().items():
-                    if key=="mediana": continue
-                    if tr.sum()<4: continue
-                    with warnings.catch_warnings(record=True) as avisos:
-                        warnings.simplefilter("always",ConvergenceWarning)
-                        pred=modelo.fit(a).transform(consulta)[:,0]
-                    # No tratar una sustitución automática sin donantes como soporte.
-                    compartido=(np.isfinite(Q[:,cols]).astype(int) @ np.isfinite(Z[tr][:,cols]).T.astype(int))>0
-                    pred[compartido.sum(axis=1)<(3 if key=="knn" else 1)]=np.nan
-                    anotar(key,pred,cols,dict(aviso_convergencia=any(issubclass(w.category,ConvergenceWarning) for w in avisos)))
-        marco=pd.DataFrame(valores,index=test)
-        marco["muestra"]=test; marco["objetivo"]=nombre; marco["media_log"]=m; marco["escala_log"]=s
-        paquetes.append(marco)
-    return pd.concat(paquetes,ignore_index=True),pd.DataFrame(fichas)
-
-
-def seleccionar(tabla):
-    """Reglas por objetivo a partir de errores fuera del ajuste interno."""
-    reglas=[]
-    for nombre,t in tabla.groupby("objetivo"):
-        med=t.mediana
-        for col in t.columns:
-            if not (col in ("mediana","knn","iterativo") or col.startswith("ols/")): continue
-            sel=t[col].notna() & t.verdad.notna() & med.notna()
-            a=t[sel]
-            if len(a)<4: continue
-            err=(a[col]-a.verdad).abs()
-            maximos=err.groupby(a.grupo).max().sort_values()
-            k=math.ceil(.9*(len(maximos)+1))
-            if k>len(maximos):continue
-            radio=maximos.iloc[k-1]
-            mae=err.groupby(a.grupo).mean().mean()
-            dif=err-(a.mediana-a.verdad).abs()
-            dg=dif.groupby(a.grupo).mean()
-            if col!="mediana" and (sel.sum()<.7*(t.verdad.notna() & med.notna()).sum()
-                    or not dg.mean() < -dg.sem() or (dif.groupby(a.interno).mean()<0).sum()<2):
+def ajustar_particion(base, objetivo, train, prueba, *, aplicacion=False):
+    if not train.isin(base.principal).all() or not prueba.isin(base.principal).all():
+        raise ValueError("Las consultas y la base de entrenamiento deben identificarse en Ishii")
+    if not train.intersection(prueba).empty and (
+        not aplicacion or base.fisica.loc[prueba, objetivo].notna().any()
+    ):
+        raise ValueError("Solo una ausencia real puede consultarse en el reajuste definitivo")
+    pred, fichas, soporte = {}, {}, {}
+    fuente_a = None
+    disp_train = base.x.loc[train]
+    ausentes = base.fisica.loc[train, objetivo].isna()
+    disp = disp_train.loc[ausentes if ausentes.any() else train].notna().mean()
+    excluidos = base.incompatibles(objetivo)
+    for fuente in ("A", "B"):
+        if fuente == "B" and (not objetivo.startswith("comun:") or
+                              not base.x.loc[base.gerosa, objetivo].notna().any()):
+            continue
+        ids = train if fuente == "A" else train.append(base.gerosa)
+        if base.x.loc[train, objetivo].nunique() < 2:
+            continue
+        # La consulta lleva el objetivo en blanco, incluso cuando conocemos la verdad.
+        bruto = base.x.loc[prueba].copy()
+        bruto[objetivo] = np.nan
+        # Nombres temporales permiten consultar huecos reales en los cultivos del reajuste.
+        bruto.index = pd.RangeIndex(len(prueba))
+        x = pd.concat([base.x.loc[ids], bruto])
+        z, mu, sd = estandarizar(x, ids)
+        tr = z.loc[ids]
+        q = z.loc[bruto.index]
+        y = tr[objetivo].to_numpy()
+        if fuente == "A":
+            fuente_a = tr, q, y, mu[objetivo], sd[objetivo]
+        rank = vector(base.x.loc[ids], objetivo, train, base.gerosa, disp).join(base.series.familia)
+        validas = (rank.n_ishii >= 4) & rank.rho.notna() & (rank.disponibilidad > 0)
+        if fuente == "B":
+            validas &= rank.n_gerosa > 0
+        rank = rank[validas & ~rank.index.isin(excluidos)]
+        panel = {(nombre, p): cols for nombre, p, cols in paneles(tr, rank, FAMILIAS)}
+        panel[("C0", 0)] = ()
+        for op in (o for o in OPCIONES if o.fuente == fuente):
+            cols = list(panel[(op.panel, op.p)])
+            ger = tr.index.isin(base.gerosa)
+            datos_x = tr[cols].to_numpy()
+            ger_ok = ger & np.isfinite(y) & np.isfinite(datos_x).all(axis=1)
+            motivo = None
+            if len(cols) != op.p:
+                motivo = "sin_panel_con_pares_disponibilidad_y_no_redundancia"
+            elif fuente == "B" and not ger_ok.any():
+                motivo = "sin_donante_MMC2_compatible"
+            if motivo:
+                fichas[op.id] = {"motivo": motivo, "atributos": cols}
                 continue
-            reglas.append(dict(objetivo=nombre,modelo=col,radio=radio,mae_interno=mae,
-                               n=len(a),grupos=len(maximos),ganancia=-dg.mean()))
-    return pd.DataFrame(reglas,columns=["objetivo","modelo","radio","mae_interno","n","grupos","ganancia"])
+            ajuste = estimar(op.metodo, op.k, datos_x, y, q[cols].to_numpy(), sd[objetivo])
+            if ajuste is None:
+                fichas[op.id] = {"motivo": "ajuste_sin_soporte_o_mal_condicionado", "atributos": cols}
+                continue
+            z_pred, diag, local = ajuste
+            pred[op.id] = a_mM(z_pred, mu[objetivo], sd[objetivo])
+            fichas[op.id] = dict(atributos=cols, media_log=mu[objetivo], escala_log=sd[objetivo],
+                                  n_gerosa_completos=int(ger_ok.sum()),
+                                  pares_ishii=rank.loc[cols, "n_ishii"].tolist(),
+                                  rho=rank.loc[cols, "rho"].tolist(), **diag)
+            if local:
+                soporte[op.id] = pd.DataFrame(local, index=prueba)
+            if fuente == "B" and fuente_a is not None:
+                # Control experimental: mismo panel de B, método y k; solo se retiran
+                # los donantes MMC2 y se reajusta la escala en Ishii. No es candidato.
+                a, aq, ay, am, ass = fuente_a
+                control = estimar(op.metodo, op.k, a[cols].to_numpy(), ay, aq[cols].to_numpy(), ass)
+                if control is not None:
+                    pred["control:"+op.id] = a_mM(control[0], am, ass)
+    return Ajustes(pd.DataFrame(pred, index=prueba), fichas, soporte)
 
 
-def aplicar(t,reglas,iqr):
-    t=t.copy();t["regla"]=np.nan;t["radio"]=np.nan;t["eleccion"]="abstencion"
-    if reglas.empty:return t
-    for y,rs in reglas.groupby("objetivo"):
-        if not np.isfinite(iqr.get(y,np.nan)) or iqr[y]<=0:continue
-        rs=rs.assign(control=rs.modelo.eq("mediana")).sort_values(["control","ganancia","modelo"],ascending=[True,False,True])
-        for f in rs.itertuples():
-            if f.modelo not in t or f.radio>2*iqr[y]:continue
-            ix=t.objetivo.eq(y)&t.regla.isna()&t[f.modelo].notna()
-            t.loc[ix,"regla"]=t.loc[ix,f.modelo];t.loc[ix,"radio"]=f.radio;t.loc[ix,"eleccion"]=f.modelo
-    return t
+def validar(base, objetivo):
+    """Evalúa la jerarquía entera fuera de grupo. Sus errores nunca eligen la regla final."""
+    from .seleccion import aplicar, calibracion, observaciones, seleccionar
 
-
-def tarea(args):
-    fold,esc,train,test,internas=args
-    with threadpool_limits(limits=1):
-        x,tipo,etiqueta,meta,original=cargar()
-        base=meta.index[meta.cohorte.eq("Ishii_principal")]
-        aux=meta.index[meta.dataset_id.eq("MMC2")] if esc=="B" else base[:0]
-        objetivos=np.flatnonzero(tipo.eq("intracellular") & ~tipo.index.str.startswith("MMC2:"))
-        tipos=tipo.map(lambda v: "met" if v in ("intracellular","extracellular") else
-                       "prot" if v=="proteina" else "flujo" if v.startswith("flujo") else "otro")
-        # Identidades nominales duplicadas no actúan como predictores del mismo objetivo.
-        etiquetas=etiqueta.astype(str).str.lower().to_numpy()
-        for f in ("comun:",):
-            for par in pd.read_csv(RAIZ/"auditoria/homologacion_maestra.csv").query("fila_elegida_ishii==True").itertuples():
-                etiquetas[x.columns.get_loc(f+par.metabolito)]=par.original_label.lower()
-        def predecir(a,b,diag=False):
-            t,d=evaluar(x,tipos,etiquetas,a.append(aux),b,base,objetivos,diag)
-            ri=original.index.get_indexer(t.muestra); ci=original.columns.get_indexer(t.objetivo)
-            t["verdad"]=original.to_numpy()[ri,ci]
-            t["grupo"]=t.muestra.map(meta.grupo)
-            # El denominador incluye también objetivos sin suficientes datos para ajustar.
-            verdad=original.iloc[:, original.columns.isin(x.columns[objetivos])].loc[b]
-            todos=verdad.where(verdad>0).stack().rename("verdad").reset_index()
-            todos.columns=["muestra","objetivo","verdad"]
-            t=todos.merge(t.drop(columns=["verdad","grupo"]),on=["muestra","objetivo"],how="left",validate="1:1")
-            t["grupo"]=t.muestra.map(meta.grupo)
-            return t,d
-        ii=[]
-        for i,(a,b) in enumerate(internas):
-            t,_=predecir(a,b);ii.append(t.assign(interno=i))
-        reglas=seleccionar(pd.concat(ii,ignore_index=True))
-        t,d=predecir(train,test,True)
-        iqr=original.loc[train].quantile(.75)-original.loc[train].quantile(.25)
-        t=aplicar(t,reglas,iqr)
-        return t.assign(fold=fold,escenario=esc),d.assign(fold=fold,escenario=esc),reglas.assign(fold=fold,escenario=esc)
-
-
-def ejecutar():
-    CARPETA.mkdir(parents=True,exist_ok=True)
-    x,tipo,_,meta,_=cargar()
-    print("Mapa descriptivo",flush=True)
-    mapa(CARPETA,x,tipo,meta)
-    ids=meta.index[meta.cohorte.eq("Ishii_principal")]
-    tareas=[]
-    for f,(tr,te) in enumerate(particiones(ids,meta.grupo,5)):
-        internas=list(particiones(tr,meta.grupo,3))
-        for esc in ("A","B"):tareas.append((f,esc,tr,te,internas))
-    salidas=[[],[],[]]
-    with ProcessPoolExecutor(4) as pool:
-        for res in pool.map(tarea,tareas):
-            print("Finalizado",res[0].fold.iloc[0],res[0].escenario.iloc[0],flush=True)
-            for dst,t in zip(salidas,res):dst.append(t)
-    pred,coef,reglas=[pd.concat(ts,ignore_index=True) for ts in salidas]
-    for n,t in [("predicciones",pred),("coeficientes",coef),("reglas_internas",reglas)]:
-        t.to_csv(CARPETA/(n+".csv.gz"),index=False)
-    from .informe_estudio import catalogo_final, resumir
-    resumir(CARPETA,pred,coef)
-    catalogo_final(CARPETA,pred)
-
-
-if __name__=="__main__":
-    ejecutar()
+    externas, alternativas, decisiones, fichas, particion = [], [], [], [], []
+    for bloque, (tr, te) in enumerate(particiones(base.principal, base.meta.grupo, 5)):
+        plan, opciones_internas, tabla = seleccionar(base, objetivo, tr)
+        for i, (_, ver) in enumerate(particiones(tr, base.meta.grupo, 3)):
+            particion.extend((bloque, i, s, base.meta.at[s, "grupo"]) for s in ver)
+        particion.extend((bloque, "externo", s, base.meta.at[s, "grupo"]) for s in te)
+        ajuste = ajustar_particion(base, objetivo, tr, te)
+        reales = observaciones(base, objetivo, te).dropna(subset=["verdad_mM"])
+        usadas = aplicar(plan, ajuste, reales.index)
+        usadas["motivo"] = np.where(usadas.pred_mM.notna(), "regla_interna_aplicable",
+                                    "sin_regla_admisible" if not plan else "sin_predictores_o_ajuste_aplicable")
+        externas.append(reales.join(usadas).assign(bloque=bloque))
+        diag = opciones_internas.set_index("id")
+        for op in OPCIONES:
+            clave = op.id
+            ficha = ajuste.fichas.get(clave, {"atributos": [], "motivo": "fuente_u_objetivo_sin_soporte"})
+            fichas.append(dict(bloque=bloque, id=clave, **ficha))
+            eventos = reales.assign(bloque=bloque, id=clave,
+                                    pred_mM=ajuste.pred.reindex(reales.index).get(clave, np.nan),
+                                    radio90_mM=diag.at[clave, "radio90_mM"],
+                                    escala_log=ficha.get("escala_log", np.nan))
+            if clave in ajuste.soporte:
+                eventos = eventos.join(ajuste.soporte[clave])
+            alternativas.append(eventos)
+            if op.fuente == "B":
+                control = "control:"+clave
+                radio = np.nan
+                if control in tabla:
+                    e = (tabla[control]-tabla.verdad_mM).abs().dropna()
+                    radio, _ = calibracion(e, tabla.loc[e.index, "grupo"])
+                alternativas.append(reales.assign(bloque=bloque, id=control,
+                                                   pred_mM=ajuste.pred.reindex(reales.index).get(control, np.nan),
+                                                   radio90_mM=radio, escala_log=np.nan))
+        decisiones.append(opciones_internas.assign(bloque=bloque, orden=opciones_internas.id.map(
+            {r["id"]: i for i, r in enumerate(plan, 1)})))
+    return (pd.concat(externas).rename_axis("muestra"), pd.concat(alternativas).rename_axis("muestra"),
+            pd.concat(decisiones, ignore_index=True), pd.DataFrame(fichas),
+            pd.DataFrame(particion, columns=["externo", "evaluacion", "muestra", "grupo"]))

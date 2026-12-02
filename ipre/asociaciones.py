@@ -1,85 +1,67 @@
-"""Asociaciones descriptivas. La validación vuelve a calcularlas en entrenamiento."""
+"""Spearman de un solo objetivo; los rangos se calculan en cada intersección."""
+from functools import lru_cache
+
 import numpy as np
 import pandas as pd
-from scipy.stats import false_discovery_control, t as student
-
-from .matriz import datos
+from scipy.stats import false_discovery_control, rankdata, t
 
 
-def cargar():
-    traza, meta, _ = datos()
-    x = traza.pivot(index="muestra", columns="serie_modelo", values="comparable").loc[meta.index]
-    d = traza.drop_duplicates("serie_modelo").set_index("serie_modelo").loc[x.columns]
-    tipo, etiqueta = d.tipo.copy(), d.etiqueta.copy()
-    original = x.copy()
-    for col in ("dry_cell_weight_g_per_L", "dilution_rate_h_inv"):
-        x[col] = meta[col]
-        tipo[col], etiqueta[col] = "experimental", col
-    log = tipo.isin(["intracellular", "extracellular", "proteina", "ARNm"])
-    cols = tipo.index[log]
-    x[cols] = np.log(x[cols].where(x[cols] > 0))
-    return x, tipo, etiqueta, meta, original
-
-
-def estandarizar(x, ids):
-    from sklearn.preprocessing import StandardScaler
-
-    utiles = x.loc[ids].nunique().gt(1)
-    cols = utiles.index[utiles]
-    sc = StandardScaler().fit(x.loc[ids, cols])
-    z = pd.DataFrame(np.nan, index=x.index, columns=x.columns)
-    z[cols] = sc.transform(x[cols])
-    return z, pd.Series(sc.mean_, index=cols), pd.Series(sc.scale_, index=cols)
-
-
-def rho_y_pares(z):
-    # pandas calcula los rangos de nuevo en la intersección observada de cada par.
-    ok = z.notna().to_numpy(dtype=np.int16)
-    return z.corr(method="spearman", min_periods=3), ok.T @ ok
-
-
-def mapa(destino, x, tipo, meta):
-    import matplotlib.pyplot as plt
-
-    z, _, _ = estandarizar(x, x.index)
-    rho, _ = rho_y_pares(z)
-    # El soporte también se documenta para variables constantes, aunque rho sea indefinido.
-    fuente = {}
-    for nombre, ids in meta.groupby("dataset_id").groups.items():
-        ok = x.loc[ids].notna().to_numpy(dtype=np.int16)
-        fuente[nombre] = ok.T @ ok
-    n = sum(fuente.values())
-    i, j = np.triu_indices(len(tipo), 1)
-    r = rho.to_numpy()[i, j]
-    k = n[i, j]
+def vector(x, objetivo, ishii, gerosa, disponibilidad):
+    y = x[objetivo].to_numpy()
+    a = x.to_numpy(dtype=float)
+    mascara = np.isfinite(a) & np.isfinite(y[:, None])
+    n = mascara.sum(axis=0)
+    rho = np.full(a.shape[1], np.nan)
+    # Las series de una misma corrida comparten ausencias; reutilizar esos rangos
+    # evita calcular la matriz cuadrada de todos los metabolitos y proteínas.
+    patrones, grupos = np.unique(mascara.T, axis=0, return_inverse=True)
+    for g, filas in enumerate(patrones):
+        if filas.sum() < 3:
+            continue
+        cols = np.flatnonzero(grupos == g)
+        rx = rankdata(a[np.ix_(filas, cols)], axis=0)
+        ry = rankdata(y[filas])
+        rx -= rx.mean(axis=0)
+        ry -= ry.mean()
+        den = np.linalg.norm(rx, axis=0) * np.linalg.norm(ry)
+        rho[cols] = np.divide(ry @ rx, den, out=np.full(len(cols), np.nan), where=den > 0)
+    rho = np.clip(rho, -1, 1)
     with np.errstate(divide="ignore", invalid="ignore"):
-        p = 2 * student.sf(abs(r) * np.sqrt((k-2)/((1-r)*(1+r))), k-2)
-    q = np.full(len(p), np.nan)
-    ok = np.isfinite(p)
-    q[ok] = false_discovery_control(p[ok], method="bh")
-    def simetrica(v):
-        a = np.full(rho.shape, np.nan)
-        a[i, j] = a[j, i] = v
-        return a
-    np.savez_compressed(destino/"spearman.npz", series=tipo.index.to_numpy(str),
-                        rho=rho.to_numpy(), p=simetrica(p), q=simetrica(q), n=n,
-                        n_ishii=fuente["ISHII2007"], n_gerosa=fuente["MMC2"])
-    # Un registro por objetivo y atributo; se conservan también las asociaciones indefinidas.
-    objetivos = np.flatnonzero(tipo.eq("intracellular"))
-    a, b = np.repeat(objetivos, len(tipo)), np.tile(np.arange(len(tipo)), len(objetivos))
-    keep = a != b
-    a, b = a[keep], b[keep]
-    v = rho.to_numpy()[a,b]
-    pd.DataFrame(dict(objetivo=tipo.index[a], atributo=tipo.index[b], tipo=tipo.to_numpy()[b],
-                      rho=v, magnitud=abs(v), signo=np.sign(v), p=simetrica(p)[a,b],
-                      q=simetrica(q)[a,b], n=n[a,b], n_ishii=fuente["ISHII2007"][a,b],
-                      n_gerosa=fuente["MMC2"][a,b])).to_csv(destino/"atributos.csv.gz",index=False)
-    comunes = [c for c in z if c.startswith("comun:")]
-    fig, axes = plt.subplots(1, 2, figsize=(13, 6), layout="constrained")
-    for ax, vals, title, cmap, lim in [(axes[0], rho.loc[comunes, comunes], "Spearman", "coolwarm", (-1,1)),
-            (axes[1], pd.DataFrame(n,index=z.columns,columns=z.columns).loc[comunes,comunes], "Cultivos o condiciones con ambas medidas", "viridis", (0,len(z)))]:
-        im=ax.imshow(vals,cmap=cmap,vmin=lim[0],vmax=lim[1]); ax.set_title(title)
-        labels=[c.split(":")[1] for c in comunes]
-        ax.set_xticks(range(len(labels)), labels, rotation=90, fontsize=8)
-        ax.set_yticks(range(len(labels)), labels, fontsize=8); fig.colorbar(im,ax=ax,shrink=.65)
-    fig.savefig(destino/"spearman.png",dpi=140); plt.close(fig)
+        p = 2 * t.sf(abs(rho) * np.sqrt((n - 2) / (1 - rho**2)), n - 2)
+    p[(abs(rho) >= 1-1e-14) & (n >= 3)] = 0.
+    d = pd.DataFrame({"rho": rho, "magnitud": abs(rho), "signo": np.sign(rho), "p": p,
+                      "n_pares": n, "n_ishii": mascara[x.index.isin(ishii)].sum(axis=0),
+                      "n_gerosa": mascara[x.index.isin(gerosa)].sum(axis=0),
+                      "disponibilidad": disponibilidad}, index=x.columns).drop(objetivo)
+    d["q_BH"] = np.nan
+    ok = d.p.notna()
+    if ok.any():
+        d.loc[ok, "q_BH"] = false_discovery_control(d.loc[ok, "p"], method="bh")
+    d["puntaje"] = d.magnitud * np.sqrt(d.n_pares) * d.disponibilidad
+    return d.rename_axis("predictor")
+
+
+def paneles(x, ranking, familias, minimo=4):
+    """Solo se calculan asociaciones entre predictores si se intenta combinarlos."""
+    orden = ranking.sort_values("puntaje", ascending=False, kind="stable")
+    listas = {f: list(g.index) for f, g in orden.groupby("familia")}
+
+    @lru_cache(maxsize=None)
+    def compatibles(a, b):
+        par = x[[a, b]].dropna()
+        if len(par) < minimo or par.nunique().min() < 2:
+            return False
+        rho = par[a].corr(par[b], method="spearman")
+        return np.isfinite(rho) and abs(rho) < .90
+
+    for clave, bloques in familias.items():
+        for p in ([1, 2] if len(bloques) == 1 else [len(bloques)]):
+            elegidos = []
+            for i in range(p):
+                candidatos = listas.get(bloques[i % len(bloques)], [])
+                siguiente = next((c for c in candidatos if c not in elegidos and
+                                  all(compatibles(c, b) for b in elegidos)), None)
+                if siguiente is None:
+                    break
+                elegidos.append(siguiente)
+            yield clave, p, tuple(elegidos) if len(elegidos) == p else ()
