@@ -30,6 +30,26 @@ jobs:
           IPRE_CONTROL: ${{ github.workspace }}/control-validacion
           IPRE_TABLA_VERIFICACION: ${{ runner.temp }}/comparacion_seis.csv
         run: python -m unittest discover -s tests -v
+      - name: Mostrar la comparación agregada de los seis objetivos
+        env:
+          TABLA_IPRE: ${{ runner.temp }}/comparacion_seis.csv
+        run: |
+          python - <<'PY'
+          import os
+          import pandas as pd
+          tabla = pd.read_csv(os.environ["TABLA_IPRE"])
+          columnas = ["objetivo", "protocolo", "intentos", "n", "MAE_mM", "n_intervalos",
+                      "cobertura_intervalo", "especificas", "generales", "pendientes",
+                      "delta_reales_vs_menor", "delta_especificas_vs_menor", "n_comunes_vs_menor",
+                      "delta_MAE_pct_vs_menor", "n_adicionales_vs_menor", "MAE_adicional_mM_vs_menor",
+                      "ganancia_cobertura_pp_vs_menor"]
+          resumen = tabla[columnas].to_csv(index=False, float_format="%.7g")
+          print("RESUMEN_IPRE_CSV\n" + resumen + "FIN_RESUMEN_IPRE")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as salida:
+              salida.write("### Comparación agregada de los seis metabolitos\n\n")
+              salida.write("Las últimas columnas comparan con el protocolo de menor MAE (0 %).\n\n")
+              salida.write("```csv\n" + resumen + "```\n")
+          PY
       - name: Guardar la comparación agregada de los seis objetivos
         uses: actions/upload-artifact@v4
         with:

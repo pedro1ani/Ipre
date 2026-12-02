@@ -140,7 +140,7 @@ def ajustar_particion(base, objetivo, train, prueba, *, aplicacion=False):
 
 def validar(base, objetivo):
     """Evalúa la jerarquía entera fuera de grupo. Sus errores nunca eligen la regla final."""
-    from .seleccion import aplicar, calibracion, observaciones, seleccionar_tres
+    from .seleccion import aplicar, calibracion, observaciones, seleccionar_tres, tras_reajuste
 
     externas, alternativas, decisiones, fichas, particion = [], [], [], [], []
     for bloque, (tr, te) in enumerate(particiones(base.principal, base.meta.grupo, 5)):
@@ -149,6 +149,7 @@ def validar(base, objetivo):
             particion.extend((bloque, i, s, base.meta.at[s, "grupo"]) for s in ver)
         particion.extend((bloque, "externo", s, base.meta.at[s, "grupo"]) for s in te)
         ajuste = ajustar_particion(base, objetivo, tr, te)
+        planes = tras_reajuste(planes, ajuste, tabla, opciones_internas, externa=True)
         reales = observaciones(base, objetivo, te).dropna(subset=["verdad_mM"])
         for protocolo, plan in planes.items():
             usadas = aplicar(plan, ajuste, reales.index)

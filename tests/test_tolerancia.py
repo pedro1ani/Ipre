@@ -47,6 +47,21 @@ class Tolerancia(unittest.TestCase):
         p=elegir_jerarquia(t,h,filas,ref,.05)
         self.assertEqual([r["id"] for r in p],[a,m])
 
+    def test_dos_modelos_en_banda_pueden_formar_una_jerarquia_fuera_de_banda(self):
+        a,b,c="A/C1/ols/1","A/C1/knn/1/k3","A/C1/knn/1/k5"
+        t=pd.DataFrame({"verdad_mM":10., "grupo":list("abcdefghijklm"),"bloque":np.arange(13)%3,
+                        a:[11.]*13, b:[11.02]*10+[np.nan]*3,c:[11.001]*10+[11.2]*3})
+        h=pd.DataFrame({a:[np.nan]*2,b:[3.,np.nan],c:[np.nan,4.]})
+        filas=[dict(id=k,p=1,n=t[k].count(),radio90_mM=1.,SD_MAE_grupos_mM=.1,
+                    estabilidad_atributos=1.) for k in (a,b,c)]
+        ref=comparar_admisibles(t,filas)
+        self.assertTrue(all(r["cumple_5"] for r in filas))
+        plan=elegir_jerarquia(t,h,filas,ref,.05)
+        self.assertNotEqual([r["id"] for r in plan], [b,c])
+        from ipre.seleccion import contrastar_jerarquia
+        par=contrastar_jerarquia(plan,t,ref["id"])
+        self.assertLessEqual(par["MAE_alt_mM"],1.05*par["MAE_ref_mM"])
+
     def test_seleccion_independiente_de_verdad_y_disponibilidad_externas(self):
         from ipre.matriz import Base
         from ipre.estudio import particiones

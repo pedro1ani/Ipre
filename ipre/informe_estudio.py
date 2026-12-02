@@ -56,6 +56,10 @@ def comparar(valid, largo, diagnosticos, destino):
         d = parear(tabla, alt, ref)
         ans = dict(alternativa=alt, referencia=ref, contraste=pregunta, **d)
         ans["estado"] = "comparable" if d["n_comunes"] else "sin_observaciones_comunes"
+        den = len(tabla)
+        ans.update(n_intervalos_comunes=0, amplitud_alt_mM=np.nan, amplitud_ref_mM=np.nan,
+                   cobertura_intervalo_alt=np.nan, cobertura_intervalo_ref=np.nan,
+                   delta_cobertura=(d["n_alt"]-d["n_ref"])/den if den else np.nan)
         if alt in tabla and ref in tabla and alt in radios and ref in radios:
             ids = tabla.index[tabla[alt].notna() & tabla[ref].notna()
                              & radios[alt].reindex(tabla.index).notna()
@@ -65,8 +69,6 @@ def comparar(valid, largo, diagnosticos, destino):
                 v, r, y = tabla.loc[ids, col], radios.loc[ids, col], tabla.loc[ids, "verdad_mM"]
                 ans["amplitud_"+clave+"_mM"] = (v+r-(v-r).clip(lower=0)).mean()
                 ans["cobertura_intervalo_"+clave] = ((v-y).abs() <= r).mean()
-            den = len(tabla)
-            ans["delta_cobertura"] = (d["n_alt"]-d["n_ref"])/den if den else np.nan
         return ans
 
     for op in OPCIONES:
@@ -243,7 +245,7 @@ def aporte_texto(r):
             + ("Se usa en el reajuste." if r["usada"] else "No se usa en el reajuste."))
 
 
-def informe(d, y, nombre, s, reglas, plan, ajustes, comparacion, contrastes, evidencia, cambios, cor, aviso):
+def informe(d, y, nombre, s, reglas, plan, ajustes, banda_final, comparacion, contrastes, evidencia, cambios, cor, aviso):
     actual = comparacion.set_index("protocolo").loc["tolerancia_5"]
     diferencia = contrastes[contrastes.referencia.eq("menor_mae") & contrastes.alternativa.eq("tolerancia_5")].iloc[0]
     res = reglas.set_index("id")
@@ -263,6 +265,12 @@ def informe(d, y, nombre, s, reglas, plan, ajustes, comparacion, contrastes, evi
                      f"{int(r.pares_ref)} mediciones comunes: MAE de referencia {fmt(r.MAE_ref_pareado_mM)} mM, "
                      f"máximo admitido {fmt(r.limite_5_mM)} mM y MAE elegido {fmt(r.MAE_alt_pareado_mM)} mM "
                      f"(cambio {fmt(r.delta_pct)} %; {r.caso_relativo}).")
+        if banda_final:
+            texto.append(f"Con los respaldos incluidos: MAE interno de la jerarquía "
+                         f"{fmt(banda_final['MAE_alt_mM'])} frente a {fmt(banda_final['MAE_ref_mM'])} mM "
+                         f"en {banda_final['n_comunes']} mediciones comunes. Fuera del soporte de la referencia "
+                         f"hubo {banda_final['n_adicionales']} respuestas, con MAE "
+                         f"{fmt(banda_final['MAE_adicional_mM'])} mM.")
         for i, opcion in enumerate(plan,1):
             c = opcion["id"]; op = POR_ID[c]
             cols = ajustes.fichas.get(c,{}).get("atributos",[])

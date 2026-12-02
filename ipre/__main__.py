@@ -19,7 +19,7 @@ from .estudio import FAMILIAS, OPCIONES, POR_ID, ajustar_particion, validar
 from .informe_estudio import (aporte_texto, comparar, comparar_protocolos, escribir_json,
                              estabilidad_coeficientes, evidencia_incremental, figura_original, figuras, informe)
 from .matriz import AUX, BD, RAIZ, Base, buscar, identidad, resolver
-from .seleccion import TOLERANCIA_MAE, seleccionar_tres
+from .seleccion import TOLERANCIA_MAE, contrastar_jerarquia, seleccionar_tres, tras_reajuste
 
 RESULTADOS = RAIZ / "resultados"
 ENTRADAS = [BD, AUX, RAIZ/"sources/ishii.xlsx", RAIZ/"auditoria/homologacion_maestra.csv",
@@ -100,13 +100,15 @@ def estudiar(objetivo, *, base=None, salida=RESULTADOS):
         externas, largo, decisiones, fichas, folds = validar(base, y)
         # Se vuelve a seleccionar con particiones internas de los 30 cultivos.
         # Ninguno de los cinco resultados de prueba se pasa a esta función.
-        planes, reglas, _ = seleccionar_tres(base, y, ids)
+        planes, reglas, interna = seleccionar_tres(base, y, ids)
         consulta = ids[base.fisica.loc[ids, y].isna()]
         ajuste = ajustar_particion(base, y, ids, consulta, aplicacion=True)
     reglas["reajuste"] = reglas.id.map(lambda c: ajuste.fichas.get(c, {}).get(
         "motivo", "ajustado" if c in ajuste.fichas else "fuente_u_objetivo_sin_soporte"))
-    planes = {nombre: [r for r in plan if r["id"] in ajuste.pred] for nombre, plan in planes.items()}
+    planes = tras_reajuste(planes, ajuste, interna, reglas)
     plan = planes["tolerancia_5"]
+    ref = next(iter(reglas.referencia.dropna()), None)
+    banda_final = contrastar_jerarquia(plan, interna, ref)
     finales = {nombre: completar(base, y, p, ajuste, muestras) for nombre, p in planes.items()}
     final = finales["tolerancia_5"]
     principal = final.loc[ids]
@@ -130,6 +132,9 @@ def estudiar(objetivo, *, base=None, salida=RESULTADOS):
     valid.to_csv(d/"validacion.csv")
     largo.to_csv(d/"predicciones_configuraciones.csv.gz", compression={"method":"gzip", "mtime":0})
     reglas.to_csv(d/"seleccion_interna_final.csv", index=False)
+    restricciones = [{"criterio":c.removeprefix("pasa_"), "evaluables":reglas[c].notna().sum(),
+                      "no_cumplen":reglas[c].eq(False).sum()} for c in reglas if c.startswith("pasa_")]
+    pd.DataFrame(restricciones).to_csv(d/"restricciones.csv", index=False)
     decisiones.to_csv(d/"seleccion_por_bloque.csv", index=False)
     folds.to_csv(d/"particiones.csv", index=False)
     fichas_finales = pd.DataFrame([dict(id=c, bloque="reajuste", **f) for c,f in ajuste.fichas.items()])
@@ -166,7 +171,7 @@ def estudiar(objetivo, *, base=None, salida=RESULTADOS):
     faltas = principal.observado_mM.isna()
     info = dict(objetivo=y, nombre=base.series.at[y, "etiqueta"], identidad=identidad(base, y),
                 unidad="mM", tolerancia_MAE=TOLERANCIA_MAE,
-                referencia_interna=next(iter(reglas.referencia.dropna()), None),
+                referencia_interna=ref, jerarquia_vs_referencia_interna=banda_final,
                 comparacion_protocolos=resumenes.to_dict("records"), efectos=contrastes.to_dict("records"),
                 advertencia_validacion=aviso, fuentes={"A":"Ishii principal", "B":"Ishii principal + Gerosa MMC2"},
                 metodo_de_intervalo="máximos de error absoluto por grupo interno; nominal 90 %, no posterior",
@@ -182,7 +187,7 @@ def estudiar(objetivo, *, base=None, salida=RESULTADOS):
                 entradas_sha256={str(p.relative_to(RAIZ)):hashlib.sha256(p.read_bytes()).hexdigest() for p in ENTRADAS})
     escribir_json(d/"metodologia_seleccionada.json", info)
     figuras(d/"figuras", final, valid, modelos, reglas, plan, ev)
-    informe(d, y, info["nombre"], principal, reglas, plan, ajuste, resumenes, contrastes,
+    informe(d, y, info["nombre"], principal, reglas, plan, ajuste, banda_final, resumenes, contrastes,
             ev, cambios[cambios.protocolo.eq("tolerancia_5")],
             asociaciones[asociaciones.protocolo.eq("tolerancia_5")], aviso)
     return d

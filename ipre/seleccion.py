@@ -166,15 +166,26 @@ def seleccionar_tres(base, y, train):
         elif cob < NOMINAL:
             motivo = "cobertura_interna_del_intervalo_menor_al_90_pct"
         previo = motivo
-        if motivo == "admisible" and op.fuente == "B" and not ventaja(parear(t, c, "control:"+c), minimo=10):
+        gerosa = parear(t, c, "control:"+c) if op.fuente == "B" else None
+        adicional = None
+        if op.panel in BASE_PANEL:
+            control = Opcion(op.fuente, BASE_PANEL[op.panel], op.p-1, op.metodo, op.k).id
+            adicional = parear(t, c, control)
+        if motivo == "admisible" and gerosa is not None and not ventaja(gerosa, minimo=10):
             motivo = "sin_ventaja_pareada_por_agregar_MMC2_al_mismo_panel"
-        elif motivo == "admisible" and op.panel in BASE_PANEL:
-            ref = Opcion(op.fuente, BASE_PANEL[op.panel], op.p-1, op.metodo, op.k).id
-            if not ventaja(parear(t, c, ref)):
-                motivo = "sin_ventaja_estable_al_agregar_familia"
+        elif motivo == "admisible" and adicional is not None and not ventaja(adicional):
+            motivo = "sin_ventaja_estable_al_agregar_familia"
         original = ("sin_ventaja_estable_frente_a_mediana"
                     if previo == "admisible" and op.p and not ventaja(m) else motivo)
         filas.append(dict(motivo_base=motivo, motivo_original=original, MAE_mM=err.mean(),
+                          pasa_soporte=bool(suficientes and n),
+                          pasa_calibracion=bool(np.isfinite(radio) and np.isfinite(cob)) if n else np.nan,
+                          pasa_cobertura=(n/total >= (MIN_COBERTURA if op.p else .5)) if total and n else np.nan,
+                          pasa_radio=bool(iqr > 0 and radio <= 2*iqr) if np.isfinite(radio) else np.nan,
+                          pasa_intervalo=cob >= NOMINAL if np.isfinite(cob) else np.nan,
+                          pasa_mediana_original=ventaja(m) if op.p and m["n_comunes"] else np.nan,
+                          pasa_fuente=ventaja(gerosa,10) if gerosa and gerosa["n_comunes"] else np.nan,
+                          pasa_familia=ventaja(adicional) if adicional and adicional["n_comunes"] else np.nan,
                           RMSE_mM=np.sqrt(err.pow(2).mean()), sesgo_mM=(pred-t.loc[pred.index, "verdad_mM"]).mean(),
                           SD_MAE_grupos_mM=err.groupby(gr).mean().std(),
                           amplitud_media_mM=(pred+radio-(pred-radio).clip(lower=0)).mean(),
@@ -284,12 +295,14 @@ def elegir_jerarquia(t, h, filas, ref, margen):
         hs = np.zeros(len(h), bool)
         ht = hs.copy()
         vs = np.zeros(len(t), bool)
+        radios = np.full(len(t), np.nan)
         for i, r in enumerate(plan):
             c = r["id"]
             nuevas = np.isnan(v) & np.isfinite(pred[c])
             if i and not nuevas.any():
                 return  # No hay un error interno con el que evaluar este respaldo.
             v[nuevas] = pred[c][nuevas]
+            radios[nuevas] = r["radio90_mM"]
             if r["p"]:
                 hs |= reales[c] & ~ht
                 vs |= nuevas
@@ -304,7 +317,7 @@ def elegir_jerarquia(t, h, filas, ref, margen):
         # Los empates de precisión entre planes se juzgan en el núcleo idéntico.
         # Las medianas pueden completar huecos, pero no aumentan hs ni vs.
         clave = (-int(hs.sum()), -int(ht.sum()), -int(vs.sum()), -int(np.isfinite(v).sum()),
-                 primero["MAE_nucleo_mM"], primero["radio90_mM"], primero["SD_MAE_grupos_mM"],
+                 primero["MAE_nucleo_mM"], np.nanmean(radios), primero["SD_MAE_grupos_mM"],
                  -np.nan_to_num(primero["estabilidad_atributos"]), len(plan),
                  sum(r["p"] for r in plan), tuple(r["id"] for r in plan))
         if clave_mejor is None or clave < clave_mejor:
@@ -341,4 +354,34 @@ def aplicar(plan, ajuste, ids):
         salida.loc[ok, "prioridad"] = orden
     for c in salida.columns.drop("configuracion"):
         salida[c] = pd.to_numeric(salida[c])
+    return salida
+
+
+def contrastar_jerarquia(plan, tabla, referencia):
+    """Cuenta y compara las respuestas de los respaldos sin usar mediciones externas."""
+    if not plan or referencia not in tabla:
+        return {}
+    pred = pd.Series(np.nan, index=tabla.index)
+    for r in plan:
+        pred = pred.fillna(serie(tabla, r["id"]))
+    return parear(tabla.assign(jerarquia=pred), "jerarquia", referencia)
+
+
+def tras_reajuste(planes, ajuste, tabla, reglas, *, externa=False):
+    ref = next(iter(reglas.referencia.dropna()), None)
+    salida = {}
+    for nombre, plan in planes.items():
+        if nombre == "original" and externa:
+            salida[nombre] = plan  # El control conserva el orden y los saltos del código original.
+            continue
+        apto = [r for r in plan if r["id"] in ajuste.pred.columns]
+        # Si falla un ajuste, retirar una rama cambia la mezcla de errores.
+        if nombre != "original" and apto and len(apto) != len(plan):
+            par = contrastar_jerarquia(apto, tabla, ref)
+            margen = TOLERANCIA_MAE if nombre == "tolerancia_5" else 0.
+            if not par or par["grupos_comunes"] < MIN_GRUPOS or not dentro(
+                par["MAE_alt_mM"], par["MAE_ref_mM"], par["base_relativa"], margen
+            ):
+                apto = []
+        salida[nombre] = apto
     return salida
