@@ -13,12 +13,13 @@ import pandas as pd
 from threadpoolctl import threadpool_limits
 
 from .asociaciones import vector
-from .comparar_final import correlaciones, describir, estadisticas
+from .comparar_final import cambios_correlacion, cambios_estadisticos, describir, estadisticas
 from .completar import completar, disponibilidad
 from .estudio import FAMILIAS, OPCIONES, POR_ID, ajustar_particion, validar
-from .informe_estudio import comparar, escribir_json, estabilidad_coeficientes, figura_original, figuras, informe
+from .informe_estudio import (aporte_texto, comparar, comparar_protocolos, escribir_json,
+                             estabilidad_coeficientes, evidencia_incremental, figura_original, figuras, informe)
 from .matriz import AUX, BD, RAIZ, Base, buscar, identidad, resolver
-from .seleccion import seleccionar
+from .seleccion import TOLERANCIA_MAE, seleccionar_tres
 
 RESULTADOS = RAIZ / "resultados"
 ENTRADAS = [BD, AUX, RAIZ/"sources/ishii.xlsx", RAIZ/"auditoria/homologacion_maestra.csv",
@@ -59,28 +60,6 @@ def preparar(base, destino):
     return destino
 
 
-def conclusiones(modelos, reglas, plan, y):
-    familias = {"Proteínas": "proteinas", "Flujos": "flujos", "ARNm": "ARNm",
-                "Otras variables": "otras"}
-    salida = {}
-    for titulo, familia in [("Gerosa MMC2", None), *familias.items()]:
-        ids = {o.id for o in OPCIONES if (o.fuente == "B" if familia is None
-               else familia in FAMILIAS.get(o.panel, ()))}
-        n = int(modelos.loc[modelos.id.isin(ids), "n"].max())
-        usadas = [r["id"] for r in plan if r["id"] in ids]
-        if usadas:
-            texto = "incluida en la jerarquía validada: "+", ".join(usadas)
-        elif not n:
-            texto = ("sin correspondencia con Ishii para este objetivo" if familia is None
-                     and not y.startswith("comun:") else "sin predicciones externas evaluables")
-        elif reglas.loc[reglas.id.isin(ids), "motivo"].str.startswith("admisible").any():
-            texto = "hubo opciones admisibles, sin prioridad o cobertura adicional para la jerarquía"
-        else:
-            texto = "hubo predicciones, pero la evidencia interna no justificó usarla"
-        salida[titulo] = texto
-    return salida
-
-
 def estudiar(objetivo, *, base=None, salida=RESULTADOS):
     """Ejecuta desde los originales. El directorio y la matriz son específicos del objetivo."""
     base = Base() if base is None else base
@@ -110,7 +89,7 @@ def estudiar(objetivo, *, base=None, salida=RESULTADOS):
     rank["admisible_exploratorio"] = (rank.n_ishii_principal >= 4) & rank.rho.notna() & (rank.disponibilidad > 0) & (
         ~rank.index.isin(base.incompatibles(y)))
     rank = rank.sort_values("puntaje", ascending=False, kind="stable")
-    rank.to_csv(d/"spearman.csv")
+
     por_familia = rank.assign(cuatro_pares=rank.n_ishii_principal.ge(4)).groupby("familia").agg(
         series=("tipo","size"), con_cuatro_pares_Ishii=("cuatro_pares","sum"),
         max_pares_Ishii=("n_ishii_principal","max"), con_asociacion_y_disponibilidad=(
@@ -118,21 +97,36 @@ def estudiar(objetivo, *, base=None, salida=RESULTADOS):
     por_familia.to_csv(d/"disponibilidad_atributos.csv")
     figura_original(d/"figuras", y, muestras, rank)
     with threadpool_limits(limits=1):
-        valid, largo, decisiones, fichas, folds = validar(base, y)
+        externas, largo, decisiones, fichas, folds = validar(base, y)
         # Se vuelve a seleccionar con particiones internas de los 30 cultivos.
         # Ninguno de los cinco resultados de prueba se pasa a esta función.
-        plan, reglas, _ = seleccionar(base, y, ids)
+        planes, reglas, _ = seleccionar_tres(base, y, ids)
         consulta = ids[base.fisica.loc[ids, y].isna()]
         ajuste = ajustar_particion(base, y, ids, consulta, aplicacion=True)
     reglas["reajuste"] = reglas.id.map(lambda c: ajuste.fichas.get(c, {}).get(
         "motivo", "ajustado" if c in ajuste.fichas else "fuente_u_objetivo_sin_soporte"))
-    plan = [r for r in plan if r["id"] in ajuste.pred]
-    final = completar(base, y, plan, ajuste, muestras)
+    planes = {nombre: [r for r in plan if r["id"] in ajuste.pred] for nombre, plan in planes.items()}
+    plan = planes["tolerancia_5"]
+    finales = {nombre: completar(base, y, p, ajuste, muestras) for nombre, p in planes.items()}
+    final = finales["tolerancia_5"]
     principal = final.loc[ids]
-    valid["escala_log"] = [next((f.get("escala_log") for f in fichas[
-        (fichas.bloque == b) & (fichas.id == c)].to_dict("records")), np.nan)
-        for b, c in zip(valid.bloque, valid.configuracion)]
-    valid["residuo_mM"] = valid.pred_mM-valid.verdad_mM
+    valid = externas[externas.protocolo.eq("tolerancia_5")].copy()
+    externas.to_csv(d/"validacion_protocolos.csv")
+    resumenes, contrastes = comparar_protocolos(y, externas, finales, planes)
+    resumenes.to_csv(d/"comparacion_protocolos.csv", index=False)
+    contrastes.to_csv(d/"efecto_tolerancia.csv", index=False)
+    pd.concat({k:g.loc[ids, ["estado","configuracion","pred_mM","final_mM","motivo","prioridad",
+                              "inferior_mM","superior_mM"]] for k,g in finales.items()},
+              names=["protocolo","muestra"]).to_csv(d/"aplicacion_protocolos.csv")
+    reglas["predictores_reajuste"] = reglas.id.map(lambda c: json.dumps(ajuste.fichas.get(c, {}).get("atributos", [])))
+    elegidos = {p for r in plan for p in ajuste.fichas[r["id"]]["atributos"]}
+    rank["motivo_exploratorio"] = np.select(
+        [rank.index.isin(base.incompatibles(y)), rank.n_ishii_principal.lt(4), rank.rho.isna(),
+         rank.disponibilidad.le(0), rank.index.isin(elegidos)],
+        ["identidad coincidente", "menos de cuatro pares principales", "correlación indefinida",
+         "no disponible en los cultivos pertinentes", "incluido en la jerarquía reajustada"],
+        default="candidato exploratorio; no elegido en el reajuste")
+    rank.to_csv(d/"spearman.csv")
     valid.to_csv(d/"validacion.csv")
     largo.to_csv(d/"predicciones_configuraciones.csv.gz", compression={"method":"gzip", "mtime":0})
     reglas.to_csv(d/"seleccion_interna_final.csv", index=False)
@@ -145,7 +139,7 @@ def estudiar(objetivo, *, base=None, salida=RESULTADOS):
             diag[c] = diag[c].map(lambda v: json.dumps(v) if isinstance(v, list) else "")
     diag.to_csv(d/"ajustes_y_predictores.csv.gz", index=False, compression={"method":"gzip", "mtime":0})
     estabilidad_coeficientes(fichas).to_csv(d/"estabilidad_coeficientes.csv", index=False)
-    modelos = comparar(valid, largo, fichas, d)
+    modelos, fuentes, paneles = comparar(valid, largo, fichas, d)
     resumen = modelos.iloc[0].to_dict()
     aviso = ""
     if resumen["n"] == 0:
@@ -160,11 +154,21 @@ def estudiar(objetivo, *, base=None, salida=RESULTADOS):
     stats.to_csv(d/"estadisticas_pre_post.csv", index=False)
     predictores = list(dict.fromkeys([c for r in plan for c in ajuste.fichas.get(r["id"], {}).get("atributos", [])]
                                     + list(rank.index[rank.admisible_exploratorio][:5])))
-    correlaciones(principal, base.x, predictores).to_csv(d/"correlaciones_pre_post.csv", index=False)
-    aporte = conclusiones(modelos, reglas, plan, y)
+    cambios = pd.concat([cambios_estadisticos(g.loc[ids]).assign(protocolo=k)
+                         for k,g in finales.items()], ignore_index=True)
+    cambios.to_csv(d/"cambios_pre_post.csv", index=False)
+    asociaciones = pd.concat([cambios_correlacion(g.loc[ids],base.x,predictores).assign(protocolo=k)
+                              for k,g in finales.items()], ignore_index=True)
+    asociaciones.to_csv(d/"correlaciones_pre_post.csv", index=False)
+    ev = evidencia_incremental(fuentes, paneles, plan)
+    ev.to_csv(d/"evidencia_incremental.csv", index=False)
+    aporte = {r["informacion"]:aporte_texto(r) for r in ev.to_dict("records")}
     faltas = principal.observado_mM.isna()
     info = dict(objetivo=y, nombre=base.series.at[y, "etiqueta"], identidad=identidad(base, y),
-                unidad="mM", advertencia_validacion=aviso, fuentes={"A":"Ishii principal", "B":"Ishii principal + Gerosa MMC2"},
+                unidad="mM", tolerancia_MAE=TOLERANCIA_MAE,
+                referencia_interna=next(iter(reglas.referencia.dropna()), None),
+                comparacion_protocolos=resumenes.to_dict("records"), efectos=contrastes.to_dict("records"),
+                advertencia_validacion=aviso, fuentes={"A":"Ishii principal", "B":"Ishii principal + Gerosa MMC2"},
                 metodo_de_intervalo="máximos de error absoluto por grupo interno; nominal 90 %, no posterior",
                 jerarquia=[dict(**r, ajuste=ajuste.fichas.get(r["id"], {"motivo":"sin_ajuste_final"}))
                            for r in plan], aportes=aporte, evaluacion_externa=resumen,
@@ -177,8 +181,10 @@ def estudiar(objetivo, *, base=None, salida=RESULTADOS):
                     ["numpy", "pandas", "scipy", "scikit-learn", "matplotlib", "openpyxl"]},
                 entradas_sha256={str(p.relative_to(RAIZ)):hashlib.sha256(p.read_bytes()).hexdigest() for p in ENTRADAS})
     escribir_json(d/"metodologia_seleccionada.json", info)
-    figuras(d/"figuras", final, valid, modelos)
-    informe(d, y, principal, resumen, stats, plan, aporte, aviso)
+    figuras(d/"figuras", final, valid, modelos, reglas, plan, ev)
+    informe(d, y, info["nombre"], principal, reglas, plan, ajuste, resumenes, contrastes,
+            ev, cambios[cambios.protocolo.eq("tolerancia_5")],
+            asociaciones[asociaciones.protocolo.eq("tolerancia_5")], aviso)
     return d
 
 

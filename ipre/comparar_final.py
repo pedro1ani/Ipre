@@ -31,3 +31,22 @@ def correlaciones(serie, x, cols):
             r = par.y.corr(par.x, method="spearman") if len(par)>=3 and par.nunique().min()>1 else np.nan
             filas.append(dict(predictor=c, etapa=etapa, n_pares=len(par), rho=r))
     return pd.DataFrame(filas, columns=["predictor", "etapa", "n_pares", "rho"])
+
+
+def cambios_estadisticos(serie):
+    tabla = estadisticas(serie)
+    medidas = list(tabla.columns.difference(["etapa", "escala"], sort=False))
+    t = tabla.melt(id_vars=["escala", "etapa"], value_vars=medidas,
+                   var_name="estadistico", value_name="valor")
+    t = t.pivot(index=["escala", "estadistico"], columns="etapa", values="valor").reset_index()
+    t["delta"] = t.post-t.pre
+    t["delta_pct"] = 100*t.delta/t.pre.where(t.pre.abs() > 1e-12)
+    return t
+
+
+def cambios_correlacion(serie, x, cols):
+    t = correlaciones(serie, x, cols)
+    pares = t[t.etapa == "pre"].merge(t[t.etapa == "post"], on="predictor", suffixes=("_pre", "_post"))
+    pares["delta_rho"] = pares.rho_post-pares.rho_pre
+    pares["delta_rho_pct"] = 100*pares.delta_rho/pares.rho_pre.where(pares.rho_pre.abs() > 1e-12)
+    return pares.drop(columns=["etapa_pre", "etapa_post"])

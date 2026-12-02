@@ -140,20 +140,27 @@ def ajustar_particion(base, objetivo, train, prueba, *, aplicacion=False):
 
 def validar(base, objetivo):
     """Evalúa la jerarquía entera fuera de grupo. Sus errores nunca eligen la regla final."""
-    from .seleccion import aplicar, calibracion, observaciones, seleccionar
+    from .seleccion import aplicar, calibracion, observaciones, seleccionar_tres
 
     externas, alternativas, decisiones, fichas, particion = [], [], [], [], []
     for bloque, (tr, te) in enumerate(particiones(base.principal, base.meta.grupo, 5)):
-        plan, opciones_internas, tabla = seleccionar(base, objetivo, tr)
+        planes, opciones_internas, tabla = seleccionar_tres(base, objetivo, tr)
         for i, (_, ver) in enumerate(particiones(tr, base.meta.grupo, 3)):
             particion.extend((bloque, i, s, base.meta.at[s, "grupo"]) for s in ver)
         particion.extend((bloque, "externo", s, base.meta.at[s, "grupo"]) for s in te)
         ajuste = ajustar_particion(base, objetivo, tr, te)
         reales = observaciones(base, objetivo, te).dropna(subset=["verdad_mM"])
-        usadas = aplicar(plan, ajuste, reales.index)
-        usadas["motivo"] = np.where(usadas.pred_mM.notna(), "regla_interna_aplicable",
-                                    "sin_regla_admisible" if not plan else "sin_predictores_o_ajuste_aplicable")
-        externas.append(reales.join(usadas).assign(bloque=bloque))
+        for protocolo, plan in planes.items():
+            usadas = aplicar(plan, ajuste, reales.index)
+            usadas["motivo"] = np.where(usadas.pred_mM.notna(), "regla_interna_aplicable",
+                                        "sin_regla_admisible" if not plan else "sin_predictores_o_ajuste_aplicable")
+            usadas["tipo_respuesta"] = usadas.configuracion.map(
+                lambda c: ("estimacion_especifica" if POR_ID[c].p else "sustitucion_general")
+                if pd.notna(c) else "abstencion")
+            usadas["escala_log"] = usadas.configuracion.map(
+                lambda c: ajuste.fichas.get(c, {}).get("escala_log", np.nan))
+            usadas["residuo_mM"] = usadas.pred_mM - reales.verdad_mM
+            externas.append(reales.join(usadas).assign(bloque=bloque, protocolo=protocolo))
         diag = opciones_internas.set_index("id")
         for op in OPCIONES:
             clave = op.id
@@ -175,8 +182,7 @@ def validar(base, objetivo):
                 alternativas.append(reales.assign(bloque=bloque, id=control,
                                                    pred_mM=ajuste.pred.reindex(reales.index).get(control, np.nan),
                                                    radio90_mM=radio, escala_log=np.nan))
-        decisiones.append(opciones_internas.assign(bloque=bloque, orden=opciones_internas.id.map(
-            {r["id"]: i for i, r in enumerate(plan, 1)})))
+        decisiones.append(opciones_internas.assign(bloque=bloque))
     return (pd.concat(externas).rename_axis("muestra"), pd.concat(alternativas).rename_axis("muestra"),
             pd.concat(decisiones, ignore_index=True), pd.DataFrame(fichas),
             pd.DataFrame(particion, columns=["externo", "evaluacion", "muestra", "grupo"]))
