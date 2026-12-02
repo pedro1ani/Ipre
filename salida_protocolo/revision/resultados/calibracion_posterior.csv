@@ -1,0 +1,17 @@
+prueba,tipo,nominal,n,grupos,dentro,observada,ancho_mediano_mM
+perturbacion,conjunta_anclas,0.5,224,20,99,0.441964286,0.0223484589
+perturbacion,conjunta_anclas,0.8,224,20,159,0.709821429,0.0404826716
+perturbacion,conjunta_anclas,0.9,224,20,182,0.8125,0.0520662073
+perturbacion,conjunta_anclas,0.95,224,20,192,0.857142857,0.0627104224
+perturbacion,individual,0.5,809,22,379,0.468479604,0.0254632426
+perturbacion,individual,0.8,809,22,613,0.757725587,0.0476308733
+perturbacion,individual,0.9,809,22,673,0.831891224,0.0593140184
+perturbacion,individual,0.95,809,22,704,0.870210136,0.0710647137
+serie,conjunta_anclas,0.5,104,20,27,0.259615385,0.0195934206
+serie,conjunta_anclas,0.8,104,20,50,0.480769231,0.0383985615
+serie,conjunta_anclas,0.9,104,20,56,0.538461538,0.0474785134
+serie,conjunta_anclas,0.95,104,20,68,0.653846154,0.0564754256
+serie,individual,0.5,640,20,244,0.38125,0.0295504334
+serie,individual,0.8,640,20,390,0.609375,0.0560185319
+serie,individual,0.9,640,20,443,0.6921875,0.0710100584
+serie,individual,0.95,640,20,488,0.7625,0.0840472063
