@@ -26,8 +26,13 @@ class Tolerancia(unittest.TestCase):
                     estabilidad_atributos=1.) for key in (a,b,c)]
         ref=comparar_admisibles(t,filas)
         self.assertEqual(ref["id"],a)
-        self.assertEqual(elegir_jerarquia(t,h,filas,ref,.05)[0]["id"],b)
-        self.assertEqual(elegir_jerarquia(t,h,filas,ref,0)[0]["id"],a)
+        con_margen = [r["id"] for r in elegir_jerarquia(t, h, filas, ref, .05)]
+        sin_margen = [r["id"] for r in elegir_jerarquia(t, h, filas, ref, 0)]
+        # El respaldo cubre ambos huecos y conserva el modelo preciso donde este responde.
+        self.assertEqual(con_margen, [a, b])
+        self.assertEqual(sin_margen, [a])
+        self.assertEqual(h[con_margen].notna().any(axis=1).sum(), 2)
+        self.assertEqual(h[sin_margen].notna().any(axis=1).sum(), 0)
         self.assertFalse(filas[2]["cumple_5"])
         d=parear(t,b,a)
         self.assertEqual((d["n_comunes"],d["n_adicionales"]),(10,2))

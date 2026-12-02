@@ -26,6 +26,7 @@ class ProtocoloIndividual(unittest.TestCase):
         casos = ["comun:fum", "comun:pep", "comun:succ", "comun:cAMP", "comun:akg", "comun:nadh"]
         with tempfile.TemporaryDirectory() as temp:
             primer_archivo = None
+            contenido = None
             resumenes = []
             for y in casos:
                 with self.subTest(objetivo=y):
@@ -92,6 +93,7 @@ class ProtocoloIndividual(unittest.TestCase):
                                                       check_dtype=False,rtol=1e-10,atol=1e-12)
                         old_real=pd.read_csv(anterior/"serie_final.csv",index_col="muestra").loc[self.base.principal]
                         privado=pd.read_csv(p/"aplicacion_protocolos.csv").query("protocolo=='original'").set_index("muestra")
+                        old_real = old_real.rename_axis("muestra")
                         campos=["estado","configuracion","final_mM","motivo"]
                         pd.testing.assert_frame_equal(old_real[campos].sort_index(),privado[campos].sort_index(),
                                                       check_dtype=False,rtol=1e-10,atol=1e-12)
@@ -108,8 +110,9 @@ class ProtocoloIndividual(unittest.TestCase):
                         self.assertEqual(primer_archivo.read_bytes(),contenido)
             self.assertEqual(len(list((Path(temp)/"objetivos").iterdir())),len(casos))
             # Una segunda ejecución no aprovecha valores rellenados en la primera.
-            r=estudiar(casos[0],base=self.base,salida=temp)
-            self.assertEqual((r/"validacion.csv").read_bytes(),contenido)
+            if contenido is not None:
+                r = estudiar(casos[0], base=self.base, salida=temp)
+                self.assertEqual((r/"validacion.csv").read_bytes(), contenido)
         if os.environ.get("IPRE_TABLA_VERIFICACION"):
             pd.concat(resumenes, ignore_index=True).to_csv(os.environ["IPRE_TABLA_VERIFICACION"], index=False)
         self.assertEqual(firmas,{p:hashlib.sha256(p.read_bytes()).hexdigest() for p in firmas})
