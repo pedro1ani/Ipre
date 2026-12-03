@@ -22,7 +22,7 @@ jobs:
       - name: Recuperar el control experimental para cotejar predicciones
         uses: actions/checkout@v4
         with:
-          ref: 012edb73d7e0512cc2145873e9ab4968b67eeca1
+          ref: fbd134e57fa292eb827dd73f489bf4d1de3d96ec
           path: control-validacion
           persist-credentials: false
       - name: Probar fuentes, particiones, seis objetivos y abstenciones
@@ -40,6 +40,7 @@ jobs:
           tabla = pd.read_csv(os.environ["TABLA_IPRE"])
           columnas = ["objetivo", "protocolo", "intentos", "n", "MAE_mM", "n_intervalos",
                       "cobertura_intervalo", "especificas", "generales", "pendientes",
+                      "n_sigma_reales", "n_dentro", "altas_vs_fbd134e", "delta_MAE_mM_vs_fbd134e",
                       "delta_reales_vs_menor", "delta_especificas_vs_menor", "n_comunes_vs_menor",
                       "delta_MAE_pct_vs_menor", "n_adicionales_vs_menor", "MAE_adicional_mM_vs_menor",
                       "ganancia_cobertura_pp_vs_menor"]

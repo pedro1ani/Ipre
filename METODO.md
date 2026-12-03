@@ -1,91 +1,101 @@
-# Protocolo individual de selección e imputación
+# Selección e imputación de una serie intracelular
 
-**Unidad de decisión:** una serie intracelular identificada por el usuario. Las filas independientes a través de los bloques son perturbaciones, no proteínas ni filas analíticas. Los duplicados nominales o contrapartes candidatas se muestran en el buscador para que el usuario elija una serie; solo las 20 correspondencias curadas comparten columna entre fuentes.
+## Datos y unidad de decisión
 
-## Datos y transformaciones
+Cada ejecución corresponde a una serie analítica. Una molécula puede tener varias series, compartimentos, ensayos o corridas. El buscador muestra las alternativas y solo las 20 homologaciones documentadas comparten columna entre Ishii y MMC2. La unidad para separar cultivos relacionados es la perturbación experimental. Los errores y las imputaciones se registran por cultivo.
 
-Las concentraciones observadas se conservan en mM. Para entrenar se toma el logaritmo natural de concentraciones y abundancias estrictamente positivas, sin pseudoconteo. Un cero o negativo no se borra del original ni se convierte en candidato: queda sin log. Una no detección sin límite conocido no se reemplaza por cero. Flujos, intercambios y tasas conservan el signo. Se usa un escalador por columna ajustado en las filas del entrenamiento correspondiente. En B solo las series homologadas comparten escala entre estudios. Esto no corrige diferencias fisiológicas, de régimen ni instrumentales; su utilidad se comprueba con predicciones de Ishii fuera de grupo.
+La matriz conserva la concentración en mM, el código de ausencia y la procedencia. Se modela el logaritmo natural de concentraciones y abundancias positivas, sin pseudoconteos. Flujos, intercambios y tasas conservan su signo. Los ceros experimentales se preservan en la matriz física. Se ajusta un `StandardScaler` por columna en las filas de entrenamiento. El ajuste externo usa 30 cultivos principales de Ishii repartidos en bloques. La fuente A entrena solo en Ishii. La B puede incorporar las ocho condiciones estacionarias MMC2 para objetivos homologados. Los cuatro WT a otras diluciones aportan descripción. La estandarización no corrige por sí sola diferencias fisiológicas o instrumentales entre estudios. [Matriz experimental](ipre/matriz.py) · [StandardScaler](https://scikit-learn.org/stable/modules/generated/sklearn.preprocessing.StandardScaler.html)
 
-El centro predicho en mM es `exp(media_log + escala_log × pred_z)`. Es un centro en escala geométrica, no necesariamente la media aritmética condicional. La mediana se ajusta en escala transformada; con un número par de donantes, al invertir equivale a la media geométrica de los dos valores centrales. Solo se estima el objetivo. Los demás valores utilizados por los modelos son experimentales.
+## Spearman y modelos candidatos
 
-## Asociaciones y paneles
+Spearman mide la asociación monótona en el orden de dos variables. Los rangos se calculan en la intersección de cultivos con ambas mediciones, promediando empates. Con menos de tres pares o sin variación se registra un coeficiente ausente. El vector exploratorio del objetivo cubre las 42 filas y muestra ρ, p bilateral aproximado, q de Benjamini–Hochberg, número de pares por fuente y disponibilidad en los huecos. El cribado que alimenta los modelos se recalcula dentro de cada entrenamiento.
 
-Se calculan rangos de Spearman **sobre la intersección medida de cada par**, con rangos promedio en los empates. Con menos de tres pares o sin variación no hay coeficiente. En el vector exploratorio se documentan p bilaterales aproximados (t con n−2 grados de libertad), q de Benjamini–Hochberg, el número de pares Ishii principales, WT adicionales y MMC2, y la disponibilidad en las no detecciones candidatas. Los p no son pruebas confirmatorias con muestras pequeñas o perturbaciones relacionadas. La escala positiva y el ln no cambian los rangos en las mismas filas. El vector exploratorio incluye las 42 filas; solo se calcula la fila del objetivo, nunca una matriz cuadrada global.
+Un predictor necesita al menos cuatro pares de Ishii, variación y disponibilidad. La serie objetivo y sus duplicados documentados quedan fuera del panel. El orden combina la magnitud de ρ, la raíz del número de pares y la fracción de cultivos con predictor disponible. La disponibilidad se mide en los faltantes de entrenamiento o en todo ese entrenamiento si carece de faltantes. Un segundo predictor necesita cuatro pares y |ρ| < 0,90 respecto de los ya elegidos. Para B debe existir al menos un donante MMC2 completo y con objetivo observado. Los p de Spearman con pocos pares son exploratorios. [Selección de atributos](ipre/asociaciones.py)
 
-En cada entrenamiento se repite el cribado. Se exigen al menos cuatro pares Ishii (mínimo para una pendiente con el margen residual fijado), variación y disponibilidad. Se excluyen la propia serie y copias reconocibles por nombre o identidad documentada. El orden es `|rho| × √n_pares × disponibilidad` en los huecos del Ishii **de entrenamiento**; si no hay huecos allí, se usa la disponibilidad general de ese entrenamiento. Los coeficientes entre predictores se calculan bajo demanda: al menos cuatro pares y |rho| < 0,90. El primer predictor de cada familia es el mejor que cumple los controles. Para B se requiere además soporte del predictor y del objetivo en Gerosa, y al menos un donante MMC2 completo en el panel (para la mediana basta el objetivo). Los experimentos solo con proteínas Ishii no demuestran aporte de Gerosa.
-
-| Código | Información considerada |
+| Panel | Predictores |
 |---|---|
-| C0 | Mediana, sin predictores |
-| C1, C2, C3, C4, C5 | Metabolitos intra/extracelulares, proteínas, flujos/intercambios, ARNm u otras variables fisiológicas, respectivamente |
-| C6, C7, C8 | Metabolito + proteína, flujo o transcrito, respectivamente |
-| C9a, C9b | Metabolito + proteína + flujo; o metabolito + transcrito + otra variable |
+| C0 | Mediana del objetivo |
+| C1, C2, C3, C4, C5 | Metabolitos, proteínas, flujos/intercambios, ARNm u otras variables fisiológicas, respectivamente |
+| C6, C7, C8 | Metabolito más proteína, flujo o ARNm, respectivamente |
+| C9a, C9b | Metabolito, proteína y flujo, o metabolito, ARNm y otra variable |
 
-Un panel de una sola familia prueba uno y dos atributos; las combinaciones prueban uno por familia. Tres atributos es el máximo por el tamaño de los bloques. Se contrastan 61 configuraciones por fuente, incluida la mediana; las que no se ajustan se registran. El cribado no equivale a elegir el modelo: decide la validación interna.
+Se prueban uno y dos atributos en paneles de una familia, y uno por familia en los combinados. Hay 61 configuraciones por fuente, incluidas las que se abstienen.
 
-## Modelos y soporte por muestra
+| Método | Datos y condiciones de ajuste | Salida |
+|---|---|---|
+| Mediana | `SimpleImputer` sobre el objetivo observado en escala de entrenamiento. Para un número par de casos, la inversión da la media geométrica de los dos valores centrales. | Sustitución general en mM |
+| KNN | `KNNImputer` con 3 o 5 vecinos, pesos uniformes y distancias que admiten ausencias. Exige al menos k donantes con objetivo medido y solapamiento finito en atributos observados. | Estimación en mM, distancia al vecino k y solapamiento |
+| OLS | Intercepto y casos completos, al menos 2p+2 observaciones para p atributos, rango completo y número de condición ≤30. Se registran coeficientes, residuos, R² de ajuste y estabilidad. | Estimación en mM |
+| Iterativo con BayesianRidge | `IterativeImputer` en donantes completos con al menos 2p+2 casos, variación y atributos medidos en la consulta. Inicialización por mediana, hasta diez iteraciones, tolerancia 0,001, semilla 42 y `sample_posterior=False`. | Estimación en mM y distribución predictiva individual del modelo |
 
-- **OLS:** regresión simple o múltiple en casos completos, con intercepto, al menos 2p+2 observaciones, rango completo y número de condición ≤30. La consulta requiere todos los atributos. Se registran intercepto y coeficientes en z, n, R² de ajuste, condición, residuos, asociación entre ajuste y residuo absoluto, y estabilidad de coeficientes por predictor entre bloques. El factor de retransformación del promedio de residuos exponenciados es diagnóstico y no altera el valor central.
-- **KNNImputer:** distancias euclidianas con ausencias sobre atributos estandarizados y medidos; se comparan k=3 y 5, pesos uniformes. El donante tiene objetivo observado; debe compartir al menos un atributo con la consulta. Se requieren k donantes con distancia finita. Si no, la opción se abstiene antes de usar la sustitución automática de scikit-learn. Se guardan número de donantes, distancia al vecino k y solapamiento.
-- **IterativeImputer con BayesianRidge:** solo donantes y consultas con covariables medidas; se oculta únicamente el objetivo. Así no se emplea una predicción de otra serie como entrada. Mínimo 2p+2 casos completos; inicialización por mediana, tope 10 iteraciones, tolerancia 0,001, semilla 42 y sin muestreo posterior. Se registran iteraciones y avisos de convergencia. La incertidumbre de salida se calibra con errores fuera de ajuste igual que para los demás métodos; no representa la posterior de Bayesian Ridge.
-- **SimpleImputer con mediana:** usa solo valores observados del objetivo. Puede producir una sustitución general si pasa los criterios de calibración. Nunca se presenta como inferencia basada en el cultivo.
+La entrada a todos los métodos proviene de la matriz experimental original. El iterativo recibe un único valor ausente por consulta, el objetivo. Los predictores de un cultivo nunca se rellenan con el resultado de otro modelo para producir su imputación. [Modelos](ipre/referencias.py) · [OLS](ipre/regresiones.py)
 
-## Validación, calibración y elección de fuente
+## Incertidumbre nativa y transformación a mM
 
-Se identifican cinco bloques externos de perturbaciones en 30 cultivos Ishii. Dentro de cada entrenamiento externo se usan tres bloques agrupados. Las verdades son exclusivamente concentraciones positivas originales de Ishii; se oculta una serie por cultivo sin alterar las demás ausencias. A usa solo Ishii; B añade las ocho condiciones auxiliares únicamente al entrenamiento cuando hay correspondencia y donantes compatibles. Los WT a otras diluciones no ajustan modelos. Un bloque sin positivos aporta cero eventos, no predicciones ficticias.
+La columna 0 del panel corresponde al objetivo. Se recupera el último paso para esa columna en `imputation_sequence_` y se entregan los atributos siguiendo `neighbor_feat_idx`. Son valores medidos y permanecen iguales durante la transformación iterativa. Una sola llamada a `paso.estimator.predict(X, return_std=True)` produce la media y la desviación predictivas individuales. Una prueba contrasta la media con `IterativeImputer.transform()` sobre el mismo ajuste, incluyendo columnas en distinto orden y consultas incompletas. El control de las configuraciones fijas compara además las predicciones externas con las de `fbd134e`. [BayesianRidge](https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.BayesianRidge.html) · [IterativeImputer](https://scikit-learn.org/stable/modules/generated/sklearn.impute.IterativeImputer.html)
 
-Para cada configuración se reúnen errores internos fuera del ajuste, los mismos grupos y máscaras para todas las opciones. Se calcula el radio empírico en mM tomando el máximo error absoluto de cada perturbación, ordenando los G máximos y eligiendo el elemento `ceil(0,90 × (G+1))` (desde 1). Si el elemento no existe no hay radio. Se comprueba además la cobertura interna dejando fuera el máximo del grupo al que pertenece la observación comprobada. Se necesitan al menos nueve grupos para el primer cálculo y al menos diez para esa comprobación. El intervalo final es `[máx(0, pred−radio), pred+radio]`; no se recorta la **predicción** al rango observado. La calibración y la elección usan las mismas predicciones internas: no es una garantía conformal independiente. La prueba externa mide cuántos intervalos contienen la verdad.
+Sea `pred_z` el centro y `sigma_z` la desviación que entrega el estimador. `media_log` y `escala_log` son la media y la escala del objetivo guardadas por el escalador de ese entrenamiento. `q` es el percentil 95 de la normal estándar. Con estas definiciones, el intervalo central cubre el 90 % de la distribución predictiva gaussiana supuesta por el modelo.
 
-### Qué criterios se mantienen y cuál se estudia
-
-| Criterio | Decisión y motivo |
-|---|---|
-| Soporte, grupos y particiones 5×3 | Se conservan: un error sin pares o contra muestras del ajuste no sirve para decidir. |
-| Cobertura interna | ≥70 % de los positivos para modelos específicos; ≥50 % para mediana. Evita que una opción gane solo en dos o tres cultivos fáciles. |
-| Incertidumbre | Cobertura interna por exclusión ≥90 %, radio ≤2 IQR positivos del Ishii de entrenamiento. Un modelo puede fallar aquí aunque tenga buen MAE. |
-| Superar a la mediana por más de un error estándar y en ≥2 bloques internos | El protocolo original exige ambos indicadores. En las dos políticas nuevas se sustituye **ese filtro de superioridad** por la comparación directa con el mejor admisible; la mediana también compite si está calibrada. Se preservan el MAE pareado frente a mediana y la estabilidad por grupos para el diagnóstico. |
-| Añadir MMC2 o una familia | Se mantiene la evidencia incremental: superar al control correspondiente en comparaciones pareadas, ganancia media por grupo >1 SE y al menos dos bloques internos favorables. Para B, al menos 10 celdas con el mismo método y los mismos predictores. Si no hay datos comparables, no se demuestra perjuicio. |
-| Jerarquía | Máximo dos opciones específicas más una mediana al final, o solo mediana. Un respaldo debe haber predicho alguna medición interna que las opciones anteriores no cubrían. |
-
-`restricciones.csv` cuenta cada control por separado (pueden solaparse). `seleccion_interna_final.csv` registra el primer motivo de rechazo, las métricas y el orden en las tres reglas. El umbral del 5 % no se aplica retrospectivamente para rescatar un objetivo sin soporte.
-
-### Tres reglas en idénticos entrenamientos
-
-1. **Original.** Reproduce la regla del [control experimental](https://github.com/pedro1ani/Ipre/tree/012edb73d7e0512cc2145873e9ab4968b67eeca1): superioridad pareada frente a mediana, referencia por MAE medio por perturbación, banda de un error estándar y prioridad a cobertura. Se prueban la jerarquía y sus saltos por falta de soporte.
-2. **Menor MAE.** Entre los modelos con los controles comunes se elige la referencia por MAE en mM sobre las mismas observaciones. No se permite incremento positivo.
-3. **Tolerancia del 5 %.** Con los mismos modelos admisibles que en (2), se permiten alternativas cuyo MAE no supere 1,05 veces el de la referencia. Se comparan los planes completos, incluidos sus respaldos. Solo el contraste (3) frente a (2) aísla el margen.
-
-**Cómo se identifica el mejor modelo cuando las coberturas difieren.** Se construye un núcleo de mediciones positivas sobre las que todas las opciones comparadas respondieron. Se incorporan las opciones por número de respuestas decreciente, con ID como desempate, sin mirar sus errores en ese paso. Si al incorporar una opción se pierden los mínimos de nueve perturbaciones y dos bloques internos, se marca como no comparable. La referencia minimiza el MAE por celda en ese núcleo; en empate, más respuestas, menor radio y menos atributos. Un modelo que solo responde fuera del núcleo no puede proclamarse el mejor.
-
-Se comprueba el límite **dos veces**: sobre el núcleo y sobre todas las celdas comunes del candidato con la referencia. Por eso las opciones pueden tener distintos límites pareados en mM. Si el MAE de referencia es cero o ≤máx(10⁻¹² mM, 100 ε × mediana de |C|), el porcentaje no se interpreta y se exige que el error absoluto no aumente. Es un resguardo numérico, no un límite de detección. No se usa la SD de concentraciones para este cálculo.
-
-**Cómo se elige un plan.** Las no detecciones autorizadas de los grupos de entrenamiento se consultan como filas internas fuera del ajuste; solo se registra si cada opción pudo responder. No se necesitan sus valores verdaderos ni se inspeccionan los huecos del grupo externo. Se comparan las jerarquías admisibles de hasta tres pasos: las específicas preceden a la mediana. Cada componente debe estar en la banda de la **misma** referencia y la combinación debe cumplir el límite al volver a comparar sus predicciones con esa referencia en celdas comunes. Si una rama no se puede reajustar, se vuelve a comprobar el plan reducido con las predicciones internas o se opta por la abstención.
-
-Se maximiza primero el número de huecos reales internos con estimación **específica** y luego el total (incluyendo medianas). Se desempata con las respuestas internas específicas y totales, menor MAE en el núcleo común, menor radio medio, estabilidad por perturbación y de atributos, y complejidad. Las respuestas exclusivas de un método tienen su propio MAE cuando existe verdad; no se inventa una predicción para la alternativa que se abstuvo. El coste real de los huecos genuinos sigue siendo desconocido.
-
-### Interpretación de resultados
-
-Los tres protocolos usan exactamente las mismas verdades y ajustes externos. El MAE por celda, el MAE medio por perturbación, RMSE, sesgo, R² si hay variación, la fracción de respuestas y la cobertura y anchura de los intervalos describen cosas distintas. `efecto_tolerancia.csv` informa celdas comunes, adicionales y perdidas, el error en cada subconjunto, cambio de cobertura y de amplitud en intervalos comunes y ganancia real neta. La métrica de una jerarquía no es el promedio de los errores de sus métodos.
-
-Para cada familia se muestran exclusivamente contrastes externos con predictores de base anidados; para Gerosa, con el panel y el método fijos. La descripción de evidencia pide ≥10 pares, ≥9 grupos y ≥2 bloques; se señala tendencia favorable o desfavorable si la diferencia media por grupo supera un SE en esa dirección y concuerda con la mayoría de los bloques. No es un contraste confirmatorio ni interviene en el ajuste. Se cuentan resultados favorables, desfavorables, mixtos o no concluyentes, y se ilustra el de mayor soporte, no el de mayor mejora.
-
-La frontera de Pareto combina cobertura total y MAE sobre un núcleo idéntico; un gráfico aparte muestra los MAE sobre soportes diferentes. La tabla pre/post informa cambios absolutos y porcentuales en mM y ln, extremos, SD y asimetría para las tres estrategias. La variación porcentual es 100 × (post – pre) / pre, y queda indefinida si el denominador es cero o casi cero; en correlaciones debe preferirse Δρ. Los tres protocolos se aplican a copias de los mismos 30 cultivos. La similitud de distribuciones no es un criterio de exactitud.
-
-## Aplicación y límites
-
-```mermaid
-flowchart TD
-    A["Elegir una serie"] --> B["Seleccionar y calibrar en grupos internos"]
-    B --> C["Evaluar la jerarquía en grupos externos"]
-    B --> D["Repetir la selección interna en los 30 cultivos"]
-    D --> E{"¿Ausencia autorizada e identidad admisible?"}
-    E -->|No| F["Registrar motivo"]
-    E -->|Sí| G{"¿Responde una opción validada?"}
-    G -->|Específica| H["Estimar con mediciones del cultivo"]
-    G -->|Mediana| I["Registrar sustitución general"]
-    G -->|Ninguna| F
+```python
+q = scipy.stats.norm.ppf(0.95)
+sigma_log = escala_log * sigma_z
+pred_mM = np.exp(media_log + escala_log * pred_z)
+inferior_mM = np.exp(media_log + escala_log * (pred_z - q * sigma_z))
+superior_mM = np.exp(media_log + escala_log * (pred_z + q * sigma_z))
+amplitud_mM = superior_mM - inferior_mM
 ```
 
-Para la ejecución definitiva se repite la selección interna con los 30 cultivos, sin usar los resultados externos para decidir. Si el reajuste no es posible se omite esa opción. Solo se aplican reglas a no detecciones autorizadas, con identidad admisible y medidas positivas de referencia en Ishii. Cada registro conserva cultivo, condición, fuente, ID y celda original; intentos y predictores medidos; o motivo de abstención. La serie original permanece intacta.
+El centro en mM es geométrico. La exponencial de cada extremo da un intervalo generalmente asimétrico. Se conserva σ en z y en ln. Los campos de incertidumbre de KNN, mediana y OLS quedan vacíos. La ausencia de σ no afecta su admisibilidad. Para las 30 filas definitivas se registran también la fuente, los atributos y los donantes del ajuste. [Transformaciones](ipre/transformar.py)
 
-El informe distingue mediciones, estimaciones específicas y medianas. Las estadísticas antes/después se calculan para los mismos 30 cultivos en mM y en ln: n, faltantes, media, mediana, varianza, SD, IQR, asimetría, extremos y cercas de Tukey. Se verifican asociaciones con predictores. Se repite el resumen excluyendo, en una copia, solo estimaciones fuera del rango Ishii. El grupo externo informa sobre el **procedimiento**; no es una cohorte nueva para probar la regla final ni una validación en no detecciones reales.
+| Cantidad | Numerador o cálculo | Casos a los que se refiere |
+|---|---|---|
+| Error absoluto | Valor absoluto de predicción menos concentración conocida | Positivos de Ishii ocultados y respondidos |
+| Cobertura de imputación | Número con predicción dividido por número de intentos | Positivos ocultos en validación, o huecos elegibles en aplicación. Se informa cada denominador por separado |
+| Desviación predictiva | Dispersión de la nueva respuesta que estima BayesianRidge dadas las mediciones del cultivo | Cada predicción bayesiana |
+| Cobertura del intervalo | Mediciones que caen entre ambos límites divididas por intervalos externos evaluables | Celdas con verdad conocida y ambos límites |
+| Asociación entre incertidumbre y error | Spearman descriptivo entre σ en ln y el error absoluto entre logaritmos | Misma configuración o jerarquía y mismas celdas con ambas cantidades |
+
+La evaluación también informa amplitud media en mM. Una cobertura inferior al 90 % se reporta directamente. Las predicciones externas de distintas configuraciones pueden corresponder a un mismo cultivo. Por eso el gráfico de alternativas utiliza, por separado, una sola configuración elegida por número de predicciones bayesianas, perturbaciones, menor número de atributos e ID. El denominador de la jerarquía cuenta cada medición una vez.
+
+## Comparabilidad entre cultivos y soporte individual
+
+Para cada predictor de Ishii, A son los cultivos principales con objetivo positivo y predictor medido. B son cultivos con ausencia elegible, identidad admisible y predictor medido. Se contrastan los valores físicos observados del **predictor**. Cada perturbación aporta una mediana. Una perturbación con datos del predictor en A y B se excluye de ambos grupos. Se registran sus identificadores, las mediciones previas a la exclusión y los tamaños efectivos. Si alguna muestra tiene menos de dos perturbaciones independientes o el predictor es constante entre ambas, se informa el motivo y se dejan vacíos U y p. El contraste auxiliar, cuando hay mediciones homologadas en Gerosa, compara donantes MMC2 frente a candidatos Ishii por separado, conservando las condiciones de carbono de Gerosa como grupos.
+
+Se usa `scipy.stats.mannwhitneyu(a, b, alternative="two-sided", method="auto")`. La hipótesis nula es que las dos distribuciones son iguales. Si hay empates, el grupo menor tiene menos de diez perturbaciones y hay como máximo 9.999 asignaciones posibles, se enumeran todas con `scipy.stats.PermutationMethod`; en los demás casos se sigue la selección automática de SciPy. El método queda registrado. Se ajustan con `false_discovery_control(method="bh")` los p evaluables de todos los predictores del **mismo objetivo y contraste de fuentes**. Las familias bioquímicas son etiquetas descriptivas dentro de esa familia de hipótesis. [Mann–Whitney U](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.mannwhitneyu.html) · [Benjamini–Hochberg](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.false_discovery_control.html)
+
+La correlación biserial vale `2 * U / (n_A * n_B) - 1`, con U referido a A y n calculado en perturbaciones independientes. Un signo positivo indica que A suele tener valores mayores. La tabla incluye mediana e IQR de las medianas por perturbación, en la unidad del predictor. Un p alto con pocas perturbaciones tiene capacidad limitada para distinguir diferencias. Un q bajo puede señalar un cambio distribucional, sin determinar el error del modelo. [Implementación](ipre/comparabilidad.py)
+
+Por cada predictor usado se registra el valor medido del candidato, cuántos donantes compatibles lo midieron, mínimo, máximo, percentiles 10 y 90 y posición del candidato. KNN conserva el número con solapamiento, el máximo de atributos compartidos y la distancia al vecino k de su ajuste. OLS e iterativo usan donantes completos del panel. La mediana indica cuántos valores del objetivo se usaron. Los intentos previos que se abstuvieron también quedan trazados. Estar dentro de los rangos individuales no garantiza que la combinación multivariada esté representada. Ninguno de estos indicadores interviene automáticamente en la selección. [Aplicación por cultivo](ipre/completar.py)
+
+## Validación y selección adaptativa
+
+Se separan cinco bloques externos por perturbación. En cada entrenamiento externo se usan tres internos. Todos los métodos ven las mismas máscaras, positivas y experimentales. Escala, Spearman, panel, modelo y jerarquía se deciden sin consultar la evaluación externa. Los huecos autorizados del entrenamiento interno aportan únicamente información sobre la posibilidad de responder.
+
+Para comparar opciones deben existir variación y errores en dos o más perturbaciones y dos bloques internos. Dos perturbaciones permiten estimar dispersión entre grupos. Dos bloques permiten comprobar repetición fuera del ajuste. Se conservan los mínimos de respuesta interna de 70 % de los positivos para modelos específicos y 50 % para mediana. El antiguo requisito de nueve grupos ligado al intervalo empírico se retiró de la selección. La comparación incremental de MMC2 mantiene el control A con **el mismo panel, método y k**, al menos diez mediciones comunes, ventaja promedio por perturbación superior a un error estándar y mejora en al menos dos bloques. Para añadir una familia se comprueba su ventaja frente al panel de base. El análisis descriptivo externo de adiciones exige diez pares, nueve perturbaciones y dos bloques para clasificar la evidencia de cada contraste. Ese criterio descriptivo queda fuera del selector.
+
+Las tres políticas actuales son adaptaciones de las del commit de referencia. Comparten particiones y modelos.
+
+1. **Original adaptada.** Las opciones específicas deben superar a la mediana en la comparación pareada por perturbación y mejorar en al menos dos bloques. Entre las equivalentes dentro de un error estándar se priorizan cobertura y sencillez.
+2. **Menor MAE.** Se elige una referencia por MAE en un núcleo común de mediciones. Se incorporan opciones en orden de cobertura decreciente, luego ID, conservando al menos dos perturbaciones y dos bloques. A igualdad de MAE se prefieren más respuestas, menos atributos e ID. Se exige un incremento de error cero.
+3. **Tolerancia del 5 %.** Se admiten alternativas con MAE menor o igual a 1,05 veces el de la referencia, tanto en el núcleo como en todas sus celdas comunes con la referencia. Si el MAE de referencia es cero o numéricamente despreciable se exige que el error absoluto no aumente.
+
+Las jerarquías incluyen hasta dos opciones específicas y una mediana al final. Cada respaldo debe haber contestado alguna medición interna que las opciones anteriores dejaron sin predicción. La jerarquía completa debe satisfacer el margen sobre los mismos casos. Se prefieren más huecos internos con estimación específica, luego más huecos totales, más positivos respondidos, menor MAE en el núcleo, estabilidad y sencillez. En el reajuste, si falla un componente, se comprueba el plan reducido con predicciones internas. Se mantienen los motivos de abstención. [Elección](ipre/seleccion.py) · [Particiones y evaluación externa](ipre/estudio.py)
+
+Tras comprobar la jerarquía fuera de grupo se repite la elección interna usando los 30 cultivos principales. Por eso el método usado en un hueco genuino puede diferir del que se eligió para ocultar un positivo del mismo metabolito. MAE, RMSE, R², sesgo y SD del MAE entre perturbaciones describen el desempeño externo. El error de una predicción adicional se informa aparte de la diferencia sobre mediciones comunes.
+
+## Efecto sobre la serie y comprobación por bloques
+
+La comparación usa las mismas 30 filas y separa originales, originales más estimaciones específicas, originales más sustituciones por mediana y la jerarquía completa. Una copia de sensibilidad omite únicamente estimaciones fuera del rango observado del objetivo. Si intervienen varios métodos específicos, se incluyen sus aportes por separado. Se registran número, faltantes, media, mediana, varianza, desviación estándar, IQR, asimetría, extremos y valores fuera de las cercas de Tukey, en mM y ln. Las correlaciones pre y post usan los predictores elegidos y hasta dos predictores exploratorios por familia con sus recuentos de pares. El solapamiento de las observaciones pre y post impide tratarlas como muestras independientes. [Estadísticas y correlaciones](ipre/comparar_final.py)
+
+| Bloque | Archivos principales | Comprobación, resultado y límite de interpretación |
+|---|---|---|
+| 1. Predicción y desviación | `referencias.py`, `transformar.py`, `tests/test_incertidumbre.py` | Coincidencia con `transform()` y con la desviación del mismo estimador. Los límites se invierten con el escalador del entrenamiento y quedan ordenados y positivos. La cobertura nominal depende de los supuestos del modelo. |
+| 2. Validación | `estudio.py`, `informe_estudio.py`, `tests/test_estudio.py` | Cambiar la verdad externa preserva ajustes, predicciones y desviaciones. La jerarquía del 5 % respondió 118/118 veces y emitió 18 intervalos comprobables. |
+| 3. Mann–Whitney | `comparabilidad.py`, `tests/test_comparabilidad.py` | Se cotejan U, p y q con SciPy, el signo del efecto, empates, grupos mixtos y casos insuficientes. El AMP cíclico ilustra la falta de replicación en candidatos. |
+| 4. Soporte por cultivo | `completar.py`, `tests/test_soporte.py` | Se verifican las mediciones compartidas y sus cuantiles con donantes parciales y completos. En 2-oxoglutarato se detectaron 15 extrapolaciones marginales entre 19 estimaciones. |
+| 5. Decisión adaptativa | `seleccion.py`, `tests/test_tolerancia.py` | Se prueban el borde de 1,05, las celdas comunes, la independencia externa y el error conjunto de los respaldos. Las dos medianas adicionales de PEP aíslan el efecto del margen frente al 0 %. |
+| 6. Serie pre y post | `comparar_final.py`, `tests/test_completar.py` | Las mediciones originales se conservan y cada escenario incluye solo sus estimaciones. La caída de SD en NADH muestra el efecto de repetir 24 medianas. |
+| 7. Notebook e informe | `notebooks/analisis.ipynb`, `figuras_diagnostico.py`, `informe_estudio.py`, `__main__.py` | Un único objetivo genera tablas, figuras diagnósticas y un informe. Al ejecutar el ejemplo de succinato se muestran las tres imputaciones reales y el motivo de la ausencia de intervalos de la jerarquía externa. |
+| 8. Reproducción y comparación | `tests/test_protocolo.py`, `tests/test_integracion.py`, `.github/workflows/verificar.yml` | Se comprueban seis perfiles, dos casos sin estimaciones, las firmas de las bases y la repetición del flujo. Al reconstruir `fbd134e` se cotejan todas las predicciones puntuales de configuración fija y se miden por separado los cambios de la jerarquía. |
+
+Los resultados individuales, el resumen agregado, las restricciones que siguen activas y la interpretación de las diferencias se encuentran en el README y en el CSV de verificación. Las salidas locales del estudio guardan por cultivo las mediciones ocultas, imputaciones, atributos, incertidumbre, soporte y motivos de abstención. [Resultados y ejecución](README.md) · [Seis objetivos y tres políticas](resultados/comparacion_seis.csv)

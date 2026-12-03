@@ -5,6 +5,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from .comparar_final import etapas
 from .estudio import MEDIANA, OPCIONES, POR_ID, Opcion
 from .seleccion import BASE_PANEL, TOLERANCIA_MAE, parear
 
@@ -28,18 +29,20 @@ def metricas(t):
     a = t.dropna(subset=["pred_mM", "verdad_mM"])
     e = a.pred_mM-a.verdad_mM
     m = e.abs().groupby(a.grupo).mean()
-    intervalos = a.dropna(subset=["radio90_mM"])
-    error_int = (intervalos.pred_mM-intervalos.verdad_mM).abs()
+    intervalos = a.dropna(subset=["dentro_intervalo"])
+    cubiertos = int(intervalos.dentro_intervalo.sum())
+    par = a[["sigma_log", "error_abs_log"]].dropna()
+    rho = par.sigma_log.corr(par.error_abs_log, method="spearman") if par.nunique().min() > 1 else np.nan
     iz = np.log(a.pred_mM/a.verdad_mM) / a.get("escala_log", np.nan)
-    return dict(intentos=len(t), n=len(a), grupos=a.grupo.nunique(),
+    return dict(intentos=len(t), n=len(a), abstenciones=len(t)-len(a), grupos=a.grupo.nunique(),
                 cobertura=len(a)/len(t) if len(t) else np.nan, MAE_mM=e.abs().mean(),
                 RMSE_mM=np.sqrt(e.pow(2).mean()), sesgo_mM=e.mean(), MAE_grupos_mM=m.mean(),
                 SD_MAE_entre_grupos_mM=m.std(), MAE_z=iz.abs().mean(),
                 R2_mM=1-e.pow(2).sum()/((a.verdad_mM-a.verdad_mM.mean())**2).sum()
                 if len(a) >= 3 and a.verdad_mM.nunique() > 1 else np.nan,
-                n_intervalos=len(intervalos), cobertura_intervalo=(error_int <= intervalos.radio90_mM).mean(),
-                amplitud_media_mM=(intervalos.pred_mM+intervalos.radio90_mM-
-                                   (intervalos.pred_mM-intervalos.radio90_mM).clip(lower=0)).mean())
+                n_con_sigma=int(a.sigma_z.notna().sum()), n_intervalos=len(intervalos), n_dentro=cubiertos,
+                cobertura_intervalo=cubiertos/len(intervalos) if len(intervalos) else np.nan,
+                amplitud_media_mM=intervalos.amplitud_mM.mean(), rho_sigma_error_log=rho)
 
 
 def comparar(valid, largo, diagnosticos, destino):
@@ -47,7 +50,6 @@ def comparar(valid, largo, diagnosticos, destino):
     candidatos = {c: a.set_index("muestra") for c, a in datos.groupby("id")}
     comun = valid[["verdad_mM", "grupo", "bloque"]].join(
         datos.pivot(index="muestra", columns="id", values="pred_mM"))
-    radios = datos.pivot(index="muestra", columns="id", values="radio90_mM")
     atributos = {(r.bloque, r.id): tuple(r.atributos) for r in diagnosticos.itertuples()}
     modelos = [dict(id="jerarquia", **metricas(valid))]
     fuentes, paneles = [], []
@@ -57,18 +59,7 @@ def comparar(valid, largo, diagnosticos, destino):
         ans = dict(alternativa=alt, referencia=ref, contraste=pregunta, **d)
         ans["estado"] = "comparable" if d["n_comunes"] else "sin_observaciones_comunes"
         den = len(tabla)
-        ans.update(n_intervalos_comunes=0, amplitud_alt_mM=np.nan, amplitud_ref_mM=np.nan,
-                   cobertura_intervalo_alt=np.nan, cobertura_intervalo_ref=np.nan,
-                   delta_cobertura=(d["n_alt"]-d["n_ref"])/den if den else np.nan)
-        if alt in tabla and ref in tabla and alt in radios and ref in radios:
-            ids = tabla.index[tabla[alt].notna() & tabla[ref].notna()
-                             & radios[alt].reindex(tabla.index).notna()
-                             & radios[ref].reindex(tabla.index).notna()]
-            ans["n_intervalos_comunes"] = len(ids)
-            for col, clave in [(alt, "alt"), (ref, "ref")]:
-                v, r, y = tabla.loc[ids, col], radios.loc[ids, col], tabla.loc[ids, "verdad_mM"]
-                ans["amplitud_"+clave+"_mM"] = (v+r-(v-r).clip(lower=0)).mean()
-                ans["cobertura_intervalo_"+clave] = ((v-y).abs() <= r).mean()
+        ans["delta_cobertura"] = (d["n_alt"]-d["n_ref"])/den if den else np.nan
         return ans
 
     for op in OPCIONES:
@@ -136,10 +127,14 @@ def figura_original(destino, y, serie, rank):
     a.tick_params(axis="x", labelrotation=90, labelsize=6)
     if a.lines:
         a.legend(fontsize=7)
+    else:
+        vacio(a, "Sin mediciones del objetivo en las fuentes")
     r = rank[rank.admisible_exploratorio].head(7).sort_values("puntaje")
     if len(r):
         b.barh(np.arange(len(r)), r.rho, color=np.where(r.rho>0, "#18746a", "#b7683d"))
         b.set_yticks(np.arange(len(r)), [str(v)[:30] for v in r.etiqueta], fontsize=8)
+    else:
+        vacio(b, "Sin predictores con asociación y disponibilidad suficientes")
     b.set(xlim=(-1.05, 1.05), xlabel="Spearman (exploratorio)", title="Predictores con mayor puntaje")
     guardar(fig, destino, "serie_y_asociaciones")
 
@@ -165,6 +160,9 @@ def comparar_protocolos(y, externas, finales, planes):
                           observadas=s.observado_mM.count(), candidatas=int(s.candidata.sum()),
                           especificas=int(s.estado.eq("estimacion_especifica").sum()),
                           generales=int(s.estado.eq("sustitucion_general").sum()),
+                          bayesianas_reales=int(s.metodo.eq("iterativo").sum()),
+                          n_sigma_reales=int(s.sigma_z.notna().sum()),
+                          cobertura_reales=s.loc[s.candidata, "pred_mM"].notna().mean(),
                           pendientes=int(s.final_mM.isna().sum()), SD_pre_mM=s.observado_mM.std(),
                           SD_post_mM=s.final_mM.std()))
     resumen = pd.DataFrame(filas)
@@ -176,7 +174,7 @@ def comparar_protocolos(y, externas, finales, planes):
         perdidas = a.pred_mM.isna() & b.pred_mM.notna()
         va = externas[externas.protocolo.eq(alt)]
         vb = externas[externas.protocolo.eq(ref)].reindex(va.index)
-        pares = va.radio90_mM.notna() & vb.radio90_mM.notna()
+        pares = va.amplitud_mM.notna() & vb.amplitud_mM.notna()
         delta_anchos = (va.superior_mM-va.inferior_mM)-(vb.superior_mM-vb.inferior_mM)
         contrastes.append(dict(objetivo=y, alternativa=alt, referencia=ref, **d,
                                ganancia_cobertura_pp=100*(d["n_alt"]-d["n_ref"])/len(tabla) if len(tabla) else np.nan,
@@ -245,7 +243,7 @@ def aporte_texto(r):
             + ("Se usa en el reajuste." if r["usada"] else "No se usa en el reajuste."))
 
 
-def informe(d, y, nombre, s, reglas, plan, ajustes, banda_final, comparacion, contrastes, evidencia, cambios, cor, aviso):
+def informe(d, y, nombre, s, reglas, plan, ajustes, banda_final, comparacion, contrastes, evidencia, cambios, cor, aviso, info):
     actual = comparacion.set_index("protocolo").loc["tolerancia_5"]
     diferencia = contrastes[contrastes.referencia.eq("menor_mae") & contrastes.alternativa.eq("tolerancia_5")].iloc[0]
     res = reglas.set_index("id")
@@ -277,7 +275,7 @@ def informe(d, y, nombre, s, reglas, plan, ajustes, banda_final, comparacion, co
             texto.append(f"- Prioridad {i}: {op.fuente}, {op.panel}, {op.metodo} " +
                          (f"(k={op.k}), " if op.k else ", ") +
                          ("predictores: "+", ".join(cols) if cols else "sustitución general sin predictores") +
-                         f"; radio {fmt(opcion['radio90_mM'])} mM.")
+                         ".")
     else:
         texto.append("Sin jerarquía reajustable. El límite del 5 % no se interpreta sin referencia comparable.")
     motivos = reglas.motivo_base[reglas.motivo_base.ne("admisible")].value_counts().head(3)
@@ -305,7 +303,7 @@ def informe(d, y, nombre, s, reglas, plan, ajustes, banda_final, comparacion, co
               f"{int(actual.pendientes)} pendientes. Fracción completada de candidatas: " +
               pct((actual.especificas+actual.generales)/actual.candidatas if actual.candidatas else np.nan)+". "+aviso]
     sd = cambios[(cambios.escala == "mM") & (cambios.estadistico == "sd")].iloc[0]
-    med = s.observado_mM.median()
+    med = s.observado_mM.dropna().median()
     central = (np.isclose(s.pred_mM.dropna(), med, rtol=1e-10, atol=0).sum()
                if pd.notna(med) else 0)
     texto += ["", f"**Distribución.** SD {fmt(sd.pre)} → {fmt(sd.post)} mM ({fmt(sd.delta_pct)} %). "
@@ -318,6 +316,28 @@ def informe(d, y, nombre, s, reglas, plan, ajustes, banda_final, comparacion, co
     texto += ["", "La cobertura del intervalo se mide ocultando positivos: no se conoce la verdad de las "
               "no detecciones. El 5 % se exige internamente; no garantiza ese límite en una perturbación nueva. "
               "Ni la similitud de distribuciones ni las correlaciones posteriores validan por sí solas las predicciones."]
+    texto += ["## Incertidumbre, comparabilidad y soporte",
+              f"En huecos reales, {info['aplicacion']['con_sigma']} imputaciones tienen desviación nativa. "
+              f"En validación, {int(actual.n_dentro)} de {int(actual.n_intervalos)} intervalos de la jerarquía "
+              f"contienen la medición. La asociación entre desviación y error absoluto en escala logarítmica "
+              f"tiene ρ de Spearman {fmt(actual.rho_sigma_error_log)}."]
+    if info["incertidumbre_bayes_ejemplo"]:
+        ejemplo = info["incertidumbre_bayes_ejemplo"]
+        texto.append(f"Entre las alternativas bayesianas, {ejemplo['id']} tiene la mayor cobertura "
+                     f"(desempate por grupos, número de atributos e identificador). "
+                     f"Sus límites contienen {ejemplo['n_dentro']} de {ejemplo['n_intervalos']} mediciones, "
+                     f"con amplitud media {fmt(ejemplo['amplitud_media_mM'])} mM y "
+                     f"ρ entre desviación y error logarítmicos de {fmt(ejemplo['rho_sigma_error_log'])}.")
+    for fuente, v in info["comparabilidad"].items():
+        texto.append(f"En {fuente}, Mann–Whitney dio q < 0,05 para {v['q_menor_005']} de "
+                     f"{v['evaluables']} predictores evaluables. Entre los predictores de la jerarquía, "
+                     f"{v['elegidos_q_menor_005']} de {v['elegidos_evaluables']} evaluables. "
+                     "Un q alto admite diferencias que el tamaño muestral no permite detectar.")
+    soporte = info["soporte"]
+    texto.append(f"De {soporte['especificas']} estimaciones específicas, {soporte['fuera_rango']} usaron algún "
+                 f"predictor fuera del rango de donantes y {soporte['fuera_q10_q90']} fuera del 80 % central. "
+                 "Estos recuentos describen cada predictor por separado.")
+    texto.extend(v for v in info["figuras_diagnostico"].values() if v)
     (d/"informe.md").write_text("\n\n".join(texto)+"\n",encoding="utf-8")
 
 
@@ -428,7 +448,17 @@ def figuras(destino, serie, valid, modelos, reglas, plan, evidencia):
             a.step(np.sort(vals),np.arange(1,len(vals)+1)/len(vals),where="post",label=label,color=color)
     if len(despues):
         a.legend(fontsize=8)
-        b.boxplot([antes,despues],tick_labels=["Antes","Después"])
+        fases = etapas(s)
+        etiquetas = {"pre":"Original", "post_especificas":"+ específicas", "post_medianas":"+ medianas",
+                     "post":"Final"}
+        vals = [fases[k].dropna() for k in etiquetas]
+        b.boxplot(vals, tick_labels=list(etiquetas.values()), showfliers=False)
+        for i, v in enumerate(vals, 1):
+            if len(v):
+                b.errorbar(i+.12, v.mean(), yerr=v.std() if len(v)>1 else None,
+                           fmt="D", ms=3, color="#316881", label="Media ± SD" if i==1 else None)
+        b.tick_params(axis="x", labelrotation=25, labelsize=7)
+        b.legend(fontsize=7, title="Línea central: mediana", title_fontsize=7)
         bins=np.histogram_bin_edges(despues,bins="auto")
         for vals,label,col in [(antes,"Antes","#45617b"),(despues,"Después","#bd5a38")]:
             c.hist(vals,bins=bins,histtype="step",linewidth=1.5,label=label,color=col)
@@ -444,11 +474,12 @@ def figuras(destino, serie, valid, modelos, reglas, plan, evidencia):
             e.scatter(ix,np.full(len(ix),.04),transform=e.get_xaxis_transform(),marker="x",color=color,label="Pendiente (sin valor)")
         else:
             e.scatter(ix,subs.final_mM,s=14,color=color,label=ETIQUETAS[estado])
-            if estado!="experimental":
-                e.vlines(ix,subs.inferior_mM,subs.superior_mM,color=color,alpha=.55)
+            nativas = subs.inferior_mM.notna() & subs.superior_mM.notna()
+            if nativas.any():
+                e.vlines(ix[nativas],subs.loc[nativas,"inferior_mM"],subs.loc[nativas,"superior_mM"],color=color,alpha=.55)
             if len(despues):
                 f.hist(subs.final_mM,bins=bins,histtype="step",color=color,label=ETIQUETAS[estado])
-    e.set(xlabel="Cultivo Ishii (orden de la tabla)",ylabel="Concentración e intervalo (mM)");e.legend(fontsize=6)
+    e.set(xlabel="Cultivo Ishii (orden de la tabla)",ylabel="Concentración (mM)");e.legend(fontsize=6)
     f.set(xlabel="Concentración (mM)",ylabel="Cultivos por procedencia")
     if len(despues):f.legend(fontsize=7)
     else:vacio(f,"Sin mediciones ni estimaciones")

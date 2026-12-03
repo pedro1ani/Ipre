@@ -9,7 +9,7 @@ from ipre.estudio import MEDIANA, ajustar_particion, particiones
 from ipre.matriz import Base, buscar, resolver
 from ipre.referencias import estimar
 from ipre.regresiones import ajustar
-from ipre.seleccion import calibracion, parear, seleccionar
+from ipre.seleccion import parear, seleccionar
 
 
 class Estudio(unittest.TestCase):
@@ -62,23 +62,20 @@ class Estudio(unittest.TestCase):
             b.x.loc[te,y], b.fisica.loc[te,y] = 100., 1e42
             nuevo = ajustar_particion(b,y,tr,te)
             pd.testing.assert_frame_equal(a.pred,nuevo.pred)
+            for c, soporte in a.soporte.items():
+                pd.testing.assert_frame_equal(soporte, nuevo.soporte[c])
             self.assertEqual(a.fichas[MEDIANA.id],nuevo.fichas[MEDIANA.id])
         finally:
             b.x.loc[te,y], b.fisica.loc[te,y] = prevx, prevc
         with self.assertRaises(ValueError):
             ajustar_particion(b,y,tr,tr[:1])
 
-    def test_calibracion_pareada_y_grupos_insuficientes(self):
-        e = pd.Series(range(1, 12),dtype=float)
-        radio,cob = calibracion(e,e.index.to_series())
-        self.assertEqual(radio, 11.)
-        self.assertAlmostEqual(cob, 10/11)
-        self.assertTrue(np.isnan(calibracion(e[:8], e.index.to_series()[:8])[0]))
+    def test_comparacion_pareada_y_objetivo_sin_positivos(self):
         t = pd.DataFrame(dict(verdad_mM=[2.,3.,50.], a=[2.,2.,np.nan], b=[3.,3.,11.],
                               grupo=["a","b","c"],bloque=[0,1,2]))
         d=parear(t,"a","b")
         self.assertEqual(d["n_comunes"],2)
         self.assertEqual(d["delta_MAE_mM"],0.)
-        plan, reglas, _=seleccionar(self.b,"comun:nadh",self.b.principal)
+        plan, reglas, _=seleccionar(self.b,"ISHII:metabolites:10",self.b.principal)
         self.assertFalse(plan)
         self.assertTrue(reglas.motivo.str.startswith("sin_verdades").all())

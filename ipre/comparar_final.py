@@ -14,19 +14,32 @@ def describir(s):
                 if len(v) >= 4 else np.nan)
 
 
-def estadisticas(serie):
+def etapas(serie):
     obs = serie.observado_mM
-    etapas = {"pre": obs, "post": serie.final_mM,
-              "post_sin_estimaciones_fuera_de_rango": serie.final_mM.mask(
-                  serie.advertencia.eq("fuera_del_rango_observado_Ishii"))}
+    def con(mascara):
+        return obs.fillna(serie.final_mM.where(mascara))
+    resultados = {"pre": obs,
+                  "post_especificas": con(serie.estado.eq("estimacion_especifica")),
+                  "post_medianas": con(serie.estado.eq("sustitucion_general")),
+                  "post": serie.final_mM,
+                  "post_sin_estimaciones_fuera_de_rango": con(
+                      ~serie.advertencia.eq("fuera_del_rango_observado_Ishii"))}
+    metodos = serie.loc[serie.estado.eq("estimacion_especifica"), "metodo"].dropna().unique()
+    if len(metodos) > 1:
+        for metodo in metodos:
+            resultados["post_"+metodo] = con(serie.metodo.eq(metodo))
+    return resultados
+
+
+def estadisticas(serie):
     return pd.DataFrame([dict(etapa=etapa, escala=u, **describir(s if u == "mM" else np.log(s.where(s>0))))
-                         for etapa, s in etapas.items() for u in ["mM", "ln_mM"]])
+                         for etapa, s in etapas(serie).items() for u in ["mM", "ln_mM"]])
 
 
 def correlaciones(serie, x, cols):
     filas = []
-    for c in cols:
-        for etapa, s in [("pre", serie.observado_mM), ("post", serie.final_mM)]:
+    for etapa, s in etapas(serie).items():
+        for c in cols:
             par = pd.concat([s.rename("y"), x[c].reindex(s.index).rename("x")], axis=1).dropna()
             r = par.y.corr(par.x, method="spearman") if len(par)>=3 and par.nunique().min()>1 else np.nan
             filas.append(dict(predictor=c, etapa=etapa, n_pares=len(par), rho=r))
@@ -46,7 +59,10 @@ def cambios_estadisticos(serie):
 
 def cambios_correlacion(serie, x, cols):
     t = correlaciones(serie, x, cols)
-    pares = t[t.etapa == "pre"].merge(t[t.etapa == "post"], on="predictor", suffixes=("_pre", "_post"))
+    columnas = [nombre+"_"+etapa for nombre in ["n_pares", "rho"] for etapa in etapas(serie)]
+    pares = t.pivot(index="predictor", columns="etapa", values=["n_pares", "rho"])
+    pares.columns = ["_".join(c) for c in pares.columns]
+    pares = pares.reindex(columns=columnas).reset_index()
     pares["delta_rho"] = pares.rho_post-pares.rho_pre
     pares["delta_rho_pct"] = 100*pares.delta_rho/pares.rho_pre.where(pares.rho_pre.abs() > 1e-12)
-    return pares.drop(columns=["etapa_pre", "etapa_post"])
+    return pares
