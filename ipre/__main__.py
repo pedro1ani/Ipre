@@ -13,9 +13,11 @@ import pandas as pd
 from threadpoolctl import threadpool_limits
 
 from .asociaciones import vector
+from .comparabilidad import mannwhitney_predictores
 from .comparar_final import cambios_correlacion, cambios_estadisticos, describir, estadisticas
 from .completar import completar, disponibilidad
 from .estudio import FAMILIAS, OPCIONES, POR_ID, ajustar_particion, validar
+from .figuras_diagnostico import figura_comparabilidad, figura_error, figura_individual, figura_soporte
 from .informe_estudio import (aporte_texto, comparar, comparar_protocolos, escribir_json,
                              estabilidad_coeficientes, evidencia_incremental, figura_original, figuras, informe)
 from .matriz import AUX, BD, RAIZ, Base, buscar, identidad, resolver
@@ -118,7 +120,9 @@ def estudiar(objetivo, *, base=None, salida=RESULTADOS):
     resumenes.to_csv(d/"comparacion_protocolos.csv", index=False)
     contrastes.to_csv(d/"efecto_tolerancia.csv", index=False)
     pd.concat({k:g.loc[ids, ["estado","configuracion","pred_mM","final_mM","motivo","prioridad",
-                              "inferior_mM","superior_mM"]] for k,g in finales.items()},
+                              "metodo","atributos","fuente_entrenamiento","n_entrenamiento","sigma_z","sigma_log",
+                              "inferior_mM","superior_mM","donantes_con_solapamiento","n_fuera_rango",
+                              "n_fuera_q10_q90"]] for k,g in finales.items()},
               names=["protocolo","muestra"]).to_csv(d/"aplicacion_protocolos.csv")
     reglas["predictores_reajuste"] = reglas.id.map(lambda c: json.dumps(ajuste.fichas.get(c, {}).get("atributos", [])))
     elegidos = {p for r in plan for p in ajuste.fichas[r["id"]]["atributos"]}
@@ -129,6 +133,9 @@ def estudiar(objetivo, *, base=None, salida=RESULTADOS):
          "no disponible en los cultivos pertinentes", "incluido en la jerarquía reajustada"],
         default="candidato exploratorio; no elegido en el reajuste")
     rank.to_csv(d/"spearman.csv")
+    mw = mannwhitney_predictores(base, y, muestras)
+    mw["en_jerarquia"] = mw.predictor.isin(elegidos)
+    mw.to_csv(d/"mannwhitney.csv", index=False)
     valid.to_csv(d/"validacion.csv")
     largo.to_csv(d/"predicciones_configuraciones.csv.gz", compression={"method":"gzip", "mtime":0})
     reglas.to_csv(d/"seleccion_interna_final.csv", index=False)
@@ -158,7 +165,7 @@ def estudiar(objetivo, *, base=None, salida=RESULTADOS):
     stats = estadisticas(principal)
     stats.to_csv(d/"estadisticas_pre_post.csv", index=False)
     predictores = list(dict.fromkeys([c for r in plan for c in ajuste.fichas.get(r["id"], {}).get("atributos", [])]
-                                    + list(rank.index[rank.admisible_exploratorio][:5])))
+                                    + list(rank[rank.admisible_exploratorio].groupby("familia", sort=False).head(2).index)))
     cambios = pd.concat([cambios_estadisticos(g.loc[ids]).assign(protocolo=k)
                          for k,g in finales.items()], ignore_index=True)
     cambios.to_csv(d/"cambios_pre_post.csv", index=False)
@@ -169,18 +176,51 @@ def estudiar(objetivo, *, base=None, salida=RESULTADOS):
     ev.to_csv(d/"evidencia_incremental.csv", index=False)
     aporte = {r["informacion"]:aporte_texto(r) for r in ev.to_dict("records")}
     faltas = principal.observado_mM.isna()
+    candidatos_bayes = modelos[modelos.metodo.eq("iterativo") & modelos.n_con_sigma.gt(0)]
+    ejemplo = None
+    if not candidatos_bayes.empty:
+        ejemplo = candidatos_bayes.sort_values(["n_con_sigma","grupos","p","id"],
+                                                ascending=[False,False,True,True]).iloc[0].to_dict()
+    figdir = d/"figuras"
+    diagnosticos_figuras = {
+        "comparabilidad_predictores": figura_comparabilidad(figdir, base, y, muestras, mw, rank),
+        "incertidumbre_individual": figura_individual(figdir, principal),
+        "incertidumbre_y_error": figura_error(figdir, valid, largo, ejemplo),
+        "soporte_experimental": figura_soporte(figdir, base, principal),
+    }
+    # Al repetir en la misma carpeta, retirar solo los paneles condicionales ya sin datos.
+    mensajes = {}
+    for nombre, (generada, mensaje) in diagnosticos_figuras.items():
+        mensajes[nombre] = mensaje
+        if not generada:
+            (figdir/(nombre+".png")).unlink(missing_ok=True)
+    diagnostico_mw = {}
+    for nombre, g in mw.groupby("contraste"):
+        ev_mw = g[g.estado.eq("evaluable")]
+        elegidas = g[g.en_jerarquia]
+        diagnostico_mw[nombre] = dict(predictores=len(g), evaluables=len(ev_mw),
+                                      q_menor_005=int(ev_mw.q_BH.lt(.05).sum()),
+                                      elegidos_evaluables=int(elegidas.p.notna().sum()),
+                                      elegidos_q_menor_005=int(elegidas.q_BH.lt(.05).sum()))
     info = dict(objetivo=y, nombre=base.series.at[y, "etiqueta"], identidad=identidad(base, y),
                 unidad="mM", tolerancia_MAE=TOLERANCIA_MAE,
                 referencia_interna=ref, jerarquia_vs_referencia_interna=banda_final,
                 comparacion_protocolos=resumenes.to_dict("records"), efectos=contrastes.to_dict("records"),
                 advertencia_validacion=aviso, fuentes={"A":"Ishii principal", "B":"Ishii principal + Gerosa MMC2"},
-                metodo_de_intervalo="máximos de error absoluto por grupo interno; nominal 90 %, no posterior",
+                metodo_de_intervalo="BayesianRidge.predict(return_std=True), intervalo predictivo central del 90 %",
                 jerarquia=[dict(**r, ajuste=ajuste.fichas.get(r["id"], {"motivo":"sin_ajuste_final"}))
                            for r in plan], aportes=aporte, evaluacion_externa=resumen,
                 aplicacion=dict(observadas=int((~faltas).sum()), faltantes=int(faltas.sum()),
+                                bayesianas=int(principal.metodo.eq("iterativo").sum()),
+                                con_sigma=int(principal.sigma_z.notna().sum()),
                                 candidatas=int(principal.candidata.sum()), especificas=int(principal.estado.eq(
                                     "estimacion_especifica").sum()), generales=int(principal.estado.eq(
                                     "sustitucion_general").sum()), pendientes=int(principal.final_mM.isna().sum())),
+                incertidumbre_bayes_ejemplo=ejemplo, comparabilidad=diagnostico_mw,
+                soporte=dict(especificas=principal.estado.eq("estimacion_especifica").sum(),
+                             fuera_rango=principal.n_fuera_rango.gt(0).sum(),
+                             fuera_q10_q90=principal.n_fuera_q10_q90.gt(0).sum()),
+                figuras_diagnostico=mensajes,
                 motivos_descarte=reglas.motivo.value_counts().to_dict(), semilla=42,
                 python=platform.python_version(), versiones={p:version(p) for p in
                     ["numpy", "pandas", "scipy", "scikit-learn", "matplotlib", "openpyxl"]},
@@ -189,7 +229,7 @@ def estudiar(objetivo, *, base=None, salida=RESULTADOS):
     figuras(d/"figuras", final, valid, modelos, reglas, plan, ev)
     informe(d, y, info["nombre"], principal, reglas, plan, ajuste, banda_final, resumenes, contrastes,
             ev, cambios[cambios.protocolo.eq("tolerancia_5")],
-            asociaciones[asociaciones.protocolo.eq("tolerancia_5")], aviso)
+            asociaciones[asociaciones.protocolo.eq("tolerancia_5")], aviso, info)
     return d
 
 

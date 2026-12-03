@@ -1,16 +1,15 @@
-"""Elección y calibración interna. No lee resultados ni medidas del bloque externo."""
-import math
+"""Selección interna por desempeño y cobertura. No lee resultados ni medidas del bloque externo."""
 from itertools import combinations
 
 import numpy as np
 import pandas as pd
 
+from .transformar import CAMPOS_INTERVALO
 from .estudio import MEDIANA, OPCIONES, POR_ID, Opcion, ajustar_particion, particiones
 
 TOLERANCIA_MAE = 0.05
 PROTOCOLOS = ("original", "menor_mae", "tolerancia_5")
-MIN_GRUPOS = 9
-NOMINAL = .90
+MIN_GRUPOS = 2  # Se requieren dos perturbaciones para estimar la variación entre grupos.
 MIN_COBERTURA = .70
 BASE_PANEL = {"C6": "C1", "C7": "C1", "C8": "C1", "C9a": "C6", "C9b": "C8"}
 
@@ -81,21 +80,6 @@ def ventaja(c, minimo=4):
             and c["bloques_mejoran"] >= 2)
 
 
-def calibracion(errores, grupos):
-    maximos = errores.groupby(grupos).max().dropna().sort_values()
-    g = len(maximos)
-    k = math.ceil(NOMINAL*(g+1))
-    if k > g:
-        return np.nan, np.nan
-    radio = maximos.iloc[k-1]
-    # Diagnóstico interno: al comprobar un grupo, su máximo no calibra su intervalo.
-    kk = math.ceil(NOMINAL*g)
-    if kk > g-1:
-        return radio, np.nan
-    otros = {i: maximos.drop(i).iloc[kk-1] for i in maximos.index}
-    return radio, (errores <= grupos.map(otros)).mean()
-
-
 def estabilidad(fichas, clave):
     conjuntos = [set(f[clave]["atributos"]) for f in fichas
                  if clave in f and "motivo" not in f[clave]]
@@ -118,7 +102,7 @@ def ordenar(tabla, filas):
         op = POR_ID[r["id"]]
         est = r["estabilidad_atributos"]
         return (-r["n"], op.p, op.fuente, -(est if np.isfinite(est) else 0),
-                complejidad[op.metodo], r["radio90_mM"], r["id"])
+                complejidad[op.metodo], r["id"])
     return sorted(equivalentes, key=prioridad)
 
 
@@ -141,30 +125,24 @@ def seleccionar_tres(base, y, train):
         huecos = huecos.iloc[:0]
     h = completas.reindex(huecos)
 
-    iqr = verdad.verdad_mM.quantile(.75) - verdad.verdad_mM.quantile(.25)
     for op in OPCIONES:
         c = op.id
         pred = serie(t, c).dropna()
         err = (pred-t.loc[pred.index, "verdad_mM"]).abs()
         gr = t.loc[err.index, "grupo"]
-        radio, cob = calibracion(err, gr)
         n, total = len(err), len(t)
         m = parear(t, c, MEDIANA.id)
         motivo = "admisible"
         if not suficientes:
-            motivo = "sin_verdades_Ishii_con_variacion_y_nueve_grupos"
+            motivo = "sin_verdades_Ishii_con_variacion_en_dos_perturbaciones"
         elif not n:
             motivo = ("MMC2_sin_objetivo_o_donantes_compatibles" if op.fuente == "B"
                       and not any(c in f and "motivo" not in f[c] for f in fichas)
                       else "sin_predicciones_con_soporte")
-        elif not np.isfinite(radio) or not np.isfinite(cob):
-            motivo = "grupos_insuficientes_para_calibrar_y_comprobar"
+        elif gr.nunique() < MIN_GRUPOS or t.loc[err.index, "bloque"].nunique() < 2:
+            motivo = "sin_errores_en_dos_perturbaciones_y_dos_bloques"
         elif n/total < (MIN_COBERTURA if op.p else .5):
             motivo = "cobertura_interna_insuficiente"
-        elif not iqr > 0 or radio > 2*iqr:
-            motivo = "intervalo_demasiado_amplio_para_Ishii"
-        elif cob < NOMINAL:
-            motivo = "cobertura_interna_del_intervalo_menor_al_90_pct"
         previo = motivo
         gerosa = parear(t, c, "control:"+c) if op.fuente == "B" else None
         adicional = None
@@ -178,22 +156,18 @@ def seleccionar_tres(base, y, train):
         original = ("sin_ventaja_estable_frente_a_mediana"
                     if previo == "admisible" and op.p and not ventaja(m) else motivo)
         filas.append(dict(motivo_base=motivo, motivo_original=original, MAE_mM=err.mean(),
-                          pasa_soporte=bool(suficientes and n),
-                          pasa_calibracion=bool(np.isfinite(radio) and np.isfinite(cob)) if n else np.nan,
+                          pasa_soporte=bool(suficientes and gr.nunique() >= MIN_GRUPOS and
+                                            t.loc[err.index, "bloque"].nunique() >= 2),
                           pasa_cobertura=(n/total >= (MIN_COBERTURA if op.p else .5)) if total and n else np.nan,
-                          pasa_radio=bool(iqr > 0 and radio <= 2*iqr) if np.isfinite(radio) else np.nan,
-                          pasa_intervalo=cob >= NOMINAL if np.isfinite(cob) else np.nan,
                           pasa_mediana_original=ventaja(m) if op.p and m["n_comunes"] else np.nan,
                           pasa_fuente=ventaja(gerosa,10) if gerosa and gerosa["n_comunes"] else np.nan,
                           pasa_familia=ventaja(adicional) if adicional and adicional["n_comunes"] else np.nan,
                           RMSE_mM=np.sqrt(err.pow(2).mean()), sesgo_mM=(pred-t.loc[pred.index, "verdad_mM"]).mean(),
                           SD_MAE_grupos_mM=err.groupby(gr).mean().std(),
-                          amplitud_media_mM=(pred+radio-(pred-radio).clip(lower=0)).mean(),
                           huecos_train=len(h), huecos_con_respuesta=int(serie(h, c).notna().sum()),
                           id=c, fuente=op.fuente, panel=op.panel, metodo=op.metodo, p=op.p,
                           k=op.k, n=n, intentos=total, grupos=gr.nunique(),
-                          cobertura=n/total if total else np.nan, radio90_mM=radio,
-                          cobertura_intervalo_interna_por_exclusion=cob, IQR_train_mM=iqr,
+                          cobertura=n/total if total else np.nan,
                           MAE_grupos_mM=err.groupby(gr).mean().mean(),
                           estabilidad_atributos=estabilidad(fichas, c), motivo=motivo,
                           delta_mediana_pareado_mM=m["delta_grupos"]))
@@ -254,7 +228,7 @@ def comparar_admisibles(t, filas):
     verdad = t.loc[nucleo, "verdad_mM"]
     for r in comparables:
         r["MAE_nucleo_mM"] = (t.loc[nucleo, r["id"]]-verdad).abs().mean()
-    ref = min(comparables, key=lambda r: (r["MAE_nucleo_mM"], -r["n"], r["radio90_mM"], r["p"], r["id"]))
+    ref = min(comparables, key=lambda r: (r["MAE_nucleo_mM"], -r["n"], r["p"], r["id"]))
     ref_core = ref["MAE_nucleo_mM"]
     _, caso_core = cambio_relativo(ref_core, ref_core, verdad)
     for r in comparables:
@@ -295,14 +269,12 @@ def elegir_jerarquia(t, h, filas, ref, margen):
         hs = np.zeros(len(h), bool)
         ht = hs.copy()
         vs = np.zeros(len(t), bool)
-        radios = np.full(len(t), np.nan)
         for i, r in enumerate(plan):
             c = r["id"]
             nuevas = np.isnan(v) & np.isfinite(pred[c])
             if i and not nuevas.any():
                 return  # No hay un error interno con el que evaluar este respaldo.
             v[nuevas] = pred[c][nuevas]
-            radios[nuevas] = r["radio90_mM"]
             if r["p"]:
                 hs |= reales[c] & ~ht
                 vs |= nuevas
@@ -317,7 +289,7 @@ def elegir_jerarquia(t, h, filas, ref, margen):
         # Los empates de precisión entre planes se juzgan en el núcleo idéntico.
         # Las medianas pueden completar huecos, pero no aumentan hs ni vs.
         clave = (-int(hs.sum()), -int(ht.sum()), -int(vs.sum()), -int(np.isfinite(v).sum()),
-                 primero["MAE_nucleo_mM"], np.nanmean(radios), primero["SD_MAE_grupos_mM"],
+                 primero["MAE_nucleo_mM"], primero["SD_MAE_grupos_mM"],
                  -np.nan_to_num(primero["estabilidad_atributos"]), len(plan),
                  sum(r["p"] for r in plan), tuple(r["id"] for r in plan))
         if clave_mejor is None or clave < clave_mejor:
@@ -340,20 +312,19 @@ def elegir_jerarquia(t, h, filas, ref, margen):
 
 
 def aplicar(plan, ajuste, ids):
-    salida = pd.DataFrame(index=ids, columns=["configuracion", "pred_mM", "radio90_mM",
-                                               "inferior_mM", "superior_mM", "prioridad"])
+    salida = pd.DataFrame(np.nan, index=ids, columns=["pred_mM", "pred_z", *CAMPOS_INTERVALO, "prioridad"])
+    salida["configuracion"] = pd.Series(index=ids, dtype=object)
     for orden, regla in enumerate(plan, 1):
-        c, radio = regla["id"], regla["radio90_mM"]
+        c = regla["id"]
         p = serie(ajuste.pred, c).reindex(ids)
         ok = salida.pred_mM.isna() & p.notna()
         salida.loc[ok, "configuracion"] = c
         salida.loc[ok, "pred_mM"] = p[ok]
-        salida.loc[ok, "radio90_mM"] = radio
-        salida.loc[ok, "inferior_mM"] = (p[ok]-radio).clip(lower=0)
-        salida.loc[ok, "superior_mM"] = p[ok]+radio
         salida.loc[ok, "prioridad"] = orden
-    for c in salida.columns.drop("configuracion"):
-        salida[c] = pd.to_numeric(salida[c])
+        if c in ajuste.soporte:
+            detalle = ajuste.soporte[c].reindex(ids)
+            for campo in detalle.columns.intersection(["pred_z", *CAMPOS_INTERVALO]):
+                salida.loc[ok, campo] = detalle.loc[ok, campo]
     return salida
 
 

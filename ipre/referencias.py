@@ -36,15 +36,20 @@ def estimar(metodo, k, x, y, consulta, escala):
                                   skip_complete=False, sample_posterior=False)
         validas = np.isfinite(consulta).all(axis=1)
         pred = np.full(n_consultas, np.nan)
+        sigma = np.full(n_consultas, np.nan)
         with warnings.catch_warnings(record=True) as avisos:
             warnings.simplefilter("always", ConvergenceWarning)
             modelo.fit(np.column_stack([y[ok], x[ok]]))
             if validas.any():
                 q = np.column_stack([np.full(validas.sum(), np.nan), consulta[validas]])
-                pred[validas] = modelo.transform(q)[:, 0]
+                # El objetivo ocupa la columna 0. Todos sus vecinos son mediciones
+                # completas, por lo que llegan intactos al último ajuste de esa columna.
+                paso = next(p for p in reversed(modelo.imputation_sequence_) if p.feat_idx == 0)
+                pred[validas], sigma[validas] = paso.estimator.predict(
+                    q[:, paso.neighbor_feat_idx], return_std=True)
         return pred, {"n": int(ok.sum()), "iteraciones": modelo.n_iter_,
                       "aviso_convergencia": any(issubclass(w.category, ConvergenceWarning)
-                                                for w in avisos)}, {}
+                                                for w in avisos)}, {"sigma_z": sigma}
     if metodo != "knn":
         raise ValueError(metodo)
     ok &= np.isfinite(x).any(axis=1)

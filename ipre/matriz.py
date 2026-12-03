@@ -131,6 +131,10 @@ class Base:
         self.principal = self.meta.index[self.meta.cohorte.eq("Ishii_principal")]
         self.gerosa = self.meta.index[self.meta.dataset_id.eq("MMC2")]
         self.series["familia"] = self.series.tipo.map(familia)
+        unidades = self.traza.drop_duplicates("serie_modelo").set_index("serie_modelo").unidad
+        self.series["unidad_comparable"] = unidades.reindex(self.series.index)
+        self.series.loc[self.series.tipo.isin(["intracellular","extracellular"]), "unidad_comparable"] = "mM"
+        self.series.loc[["dry_cell_weight_g_per_L", "dilution_rate_h_inv"], "unidad_comparable"] = ["g/L", "h⁻¹"]
         self.objetivos = self.series.index[self.series.tipo.eq("intracellular")]
         self.fichas = (self.traza.loc[self.traza.tipo.eq("intracellular"),
                                      ["serie_modelo", "variable", "fuente", "etiqueta", "protocolo"]]

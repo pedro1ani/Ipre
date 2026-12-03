@@ -21,6 +21,30 @@ def disponibilidad(base, y):
     return m.rename_axis("muestra")
 
 
+def soporte_cultivo(base, y, muestra, op, atributos):
+    """Compatibilidad en el reajuste final, con las mismas filas observadas que el modelo."""
+    ids = base.principal if op.fuente == "A" else base.principal.append(base.gerosa)
+    ids = ids[base.x.loc[ids, y].notna()]
+    medidos = base.x.loc[ids, atributos].notna()
+    visibles = base.x.loc[muestra, atributos].notna()
+    comunes = medidos.loc[:, visibles].sum(axis=1)
+    compatibles = comunes.gt(0) if op.metodo == "knn" else medidos.all(axis=1) & visibles.all()
+    donantes = ids[compatibles]
+    por_predictor = {}
+    for c in atributos:
+        valores = base.fisica.loc[donantes, c].where(medidos.loc[donantes, c]).dropna()
+        v = float(base.fisica.at[muestra, c]) if visibles[c] else None
+        datos = dict(valor=v, n_donantes=len(valores))
+        if len(valores):
+            minimo, q10, q90, maximo = valores.quantile([0, .1, .9, 1]).tolist()
+            datos.update(minimo=minimo, q10=q10, q90=q90, maximo=maximo)
+            if v is not None:
+                datos.update(en_rango=minimo <= v <= maximo, en_q10_q90=q10 <= v <= q90)
+        por_predictor[c] = datos
+    return dict(por_predictor=por_predictor, donantes_con_solapamiento=int(compatibles.sum()),
+                atributos_compartidos_max=int(comunes.loc[compatibles].max()) if compatibles.any() else 0)
+
+
 def completar(base, y, plan, ajuste, muestras):
     t = muestras.copy()
     t["objetivo"] = y
@@ -40,14 +64,15 @@ def completar(base, y, plan, ajuste, muestras):
     for c in aplicaciones:
         t[c] = aplicaciones[c].reindex(t.index)
     t["atributos_disponibles"] = "{}"
+    t["soporte_predictores"] = "{}"
     t["intentos"] = pd.Series(index=t.index, dtype="object")
     t["atributos"] = pd.Series(index=t.index, dtype="object")
     for col in ["fuente_entrenamiento", "metodo", "panel", "advertencia"]:
         t[col] = pd.Series(index=t.index, dtype="object")
-    for col in ["pred_z", "media_log", "escala_log", "n_entrenamiento", "grupos_calibracion",
-                "donantes_con_solapamiento", "distancia_vecino_k", "atributos_compartidos_max"]:
+    for col in ["media_log", "escala_log", "n_entrenamiento",
+                "donantes_con_solapamiento", "distancia_vecino_k", "atributos_compartidos_max",
+                "n_fuera_rango", "n_fuera_q10_q90"]:
         t[col] = np.nan
-    parametros = {r["id"]: r for r in plan}
     med = t.loc[base.principal, "observado_mM"].dropna()
     for i in ids:
         clave = t.at[i, "configuracion"]
@@ -57,10 +82,18 @@ def completar(base, y, plan, ajuste, muestras):
             f = ajuste.fichas.get(c, {})
             cols = f.get("atributos", [])
             observados.update({v: float(base.fisica.at[i, v]) for v in cols if pd.notna(base.x.at[i, v])})
-            intentos.append({"opcion": c, "atributos": cols,
+            respaldo = soporte_cultivo(base, y, i, POR_ID[c], cols) if cols else {}
+            intentos.append({"opcion": c, "atributos": cols, "soporte": respaldo,
                              "resultado": "aplicada" if c == clave else
                              f.get("motivo", "sin_donantes_o_predictores_medidos")})
             if c == clave:
+                if respaldo:
+                    detalle = respaldo["por_predictor"]
+                    t.at[i, "soporte_predictores"] = json.dumps(detalle, ensure_ascii=False)
+                    t.at[i, "donantes_con_solapamiento"] = respaldo["donantes_con_solapamiento"]
+                    t.at[i, "atributos_compartidos_max"] = respaldo["atributos_compartidos_max"]
+                    t.at[i, "n_fuera_rango"] = sum(v.get("en_rango") is False for v in detalle.values())
+                    t.at[i, "n_fuera_q10_q90"] = sum(v.get("en_q10_q90") is False for v in detalle.values())
                 break
         t.at[i, "intentos"] = json.dumps(intentos, ensure_ascii=False)
         t.at[i, "atributos_disponibles"] = json.dumps(observados, ensure_ascii=False)
@@ -73,10 +106,10 @@ def completar(base, y, plan, ajuste, muestras):
         t.at[i, "motivo"] = "predictores_medidos_y_regla_validada" if op.p else "mediana_validada_sin_predictores"
         t.at[i, "atributos"] = json.dumps(ficha["atributos"])
         t.loc[i, ["fuente_entrenamiento", "metodo", "panel"]] = [op.fuente, op.metodo, op.panel]
-        t.loc[i, ["media_log", "escala_log", "pred_z"]] = [ficha["media_log"], ficha["escala_log"],
-            (np.log(pred)-ficha["media_log"])/ficha["escala_log"]]
+        t.loc[i, ["media_log", "escala_log"]] = [ficha["media_log"], ficha["escala_log"]]
+        if pd.isna(t.at[i, "pred_z"]):
+            t.at[i, "pred_z"] = (np.log(pred)-ficha["media_log"])/ficha["escala_log"]
         t.at[i, "n_entrenamiento"] = ficha["n"]
-        t.at[i, "grupos_calibracion"] = parametros[clave]["grupos"]
         if clave in ajuste.soporte:
             for k, v in ajuste.soporte[clave].loc[i].items():
                 t.at[i, k] = v

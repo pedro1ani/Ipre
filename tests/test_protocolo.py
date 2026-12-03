@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,7 @@ import pandas as pd
 from ipre.__main__ import estudiar, preparar
 from ipre.estudio import MEDIANA
 from ipre.matriz import AUX, BD, Base
+from ipre.seleccion import parear
 
 
 class ProtocoloIndividual(unittest.TestCase):
@@ -42,7 +44,9 @@ class ProtocoloIndividual(unittest.TestCase):
                     self.assertEqual(v.pred_mM.count(),j["evaluacion_externa"]["n"])
                     if j["evaluacion_externa"]["n"]:
                         self.assertAlmostEqual((v.pred_mM-v.verdad_mM).abs().mean(),j["evaluacion_externa"]["MAE_mM"])
-                        e=v.dropna(subset=["pred_mM"])
+                    e=v.dropna(subset=["sigma_z"])
+                    self.assertEqual(len(e), j["evaluacion_externa"]["n_intervalos"])
+                    if len(e):
                         self.assertAlmostEqual(e.verdad_mM.between(e.inferior_mM,e.superior_mM).mean(),
                                                j["evaluacion_externa"]["cobertura_intervalo"])
                     t = pd.read_csv(p/"serie_final.csv",index_col="muestra")
@@ -53,7 +57,11 @@ class ProtocoloIndividual(unittest.TestCase):
                     self.assertTrue(a.candidata.all() and a.observado_mM.isna().all())
                     self.assertTrue(a.registro.notna().all() and a.celda.notna().all())
                     np.testing.assert_allclose(np.exp(a.pred_z*a.escala_log+a.media_log),a.pred_mM)
-                    self.assertTrue(a.pred_mM.between(a.inferior_mM,a.superior_mM).all())
+                    bayes = a[a.metodo.eq("iterativo")]
+                    self.assertTrue((bayes.inferior_mM > 0).all())
+                    self.assertTrue(bayes.pred_mM.between(bayes.inferior_mM,bayes.superior_mM).all())
+                    self.assertEqual(a.sigma_z.count(), len(bayes))
+                    self.assertTrue(a.loc[a.metodo.ne("iterativo"), ["sigma_z","sigma_log","inferior_mM","superior_mM"]].isna().all().all())
                     self.assertEqual(a.estado.eq("estimacion_especifica").sum(),j["aplicacion"]["especificas"])
                     self.assertEqual(a.estado.eq("sustitucion_general").sum(),j["aplicacion"]["generales"])
                     self.assertTrue(t.loc[t.estado.eq("abstencion"),"motivo"].notna().all())
@@ -81,28 +89,68 @@ class ProtocoloIndividual(unittest.TestCase):
                     self.assertIn("Qué cambió por el margen", (p/"informe.md").read_text(encoding="utf-8"))
                     for fig in ["error_y_cobertura","aporte_incremental","antes_y_despues","validacion_e_imputacion"]:
                         self.assertEqual((p/"figuras"/(fig+".png")).read_bytes()[:8], bytes.fromhex("89504e470d0a1a0a"))
+                    aplicacion = pd.read_csv(p/"aplicacion_protocolos.csv")
+                    mw = pd.read_csv(p/"mannwhitney.csv").query("contraste == 'Ishii'")
+                    for idx, fila in res.iterrows():
+                        g = aplicacion[aplicacion.protocolo.eq(fila.protocolo)]
+                        usadas = sorted({c for valor in g.atributos.dropna() for c in json.loads(valor)})
+                        res.at[idx, "predictores_aplicados"] = "|".join(usadas)
+                        res.at[idx, "MW_Ishii_evaluables"] = mw.p.notna().sum()
+                        res.at[idx, "MW_Ishii_q_menor_005"] = mw.q_BH.lt(.05).sum()
+                        res.at[idx, "MW_aplicados_evaluables"] = mw.loc[mw.predictor.isin(usadas), "p"].notna().sum()
+                        res.at[idx, "MW_aplicados_q_menor_005"] = mw.loc[mw.predictor.isin(usadas), "q_BH"].lt(.05).sum()
+                        res.at[idx, "especificas_fuera_rango"] = g.n_fuera_rango.gt(0).sum()
+                        res.at[idx, "especificas_fuera_q10_q90"] = g.n_fuera_q10_q90.gt(0).sum()
+                    self.assertFalse(any(c in reglas for c in ("pasa_radio","radio90_mM","pasa_calibracion")))
+                    self.assertTrue(v.loc[~v.configuracion.str.contains("/iterativo/",na=False),
+                                          "dentro_intervalo"].isna().all())
+                    for nombre, mensaje in j["figuras_diagnostico"].items():
+                        ruta = p/"figuras"/(nombre+".png")
+                        self.assertTrue(ruta.exists() or mensaje)
+                        if ruta.exists():
+                            self.assertEqual(ruta.read_bytes()[:8], bytes.fromhex("89504e470d0a1a0a"))
                     if os.environ.get("IPRE_CONTROL"):
                         control = Path(os.environ["IPRE_CONTROL"]).resolve()
                         subprocess.run([sys.executable, "-m","ipre",y], cwd=control,check=True,
                                        stdout=subprocess.DEVNULL)
                         anterior = control/"resultados"/"objetivos"/p.name
-                        old = pd.read_csv(anterior/"validacion.csv",index_col="muestra")
-                        nuevo = estrategias[estrategias.protocolo.eq("original")].set_index("muestra")
-                        campos=["grupo","bloque","verdad_mM","configuracion","pred_mM","inferior_mM","superior_mM"]
-                        pd.testing.assert_frame_equal(old[campos].sort_index(),nuevo[campos].sort_index(),
+                        # Todas las predicciones puntuales de configuraciones fijas deben coincidir.
+                        indices = ["id", "muestra"]
+                        campos = ["grupo","bloque","verdad_mM","pred_mM"]
+                        old_diag = pd.read_csv(anterior/"predicciones_configuraciones.csv.gz")
+                        pd.testing.assert_frame_equal(old_diag.set_index(indices)[campos].sort_index(),
+                                                      diag.set_index(indices)[campos].sort_index(),
                                                       check_dtype=False,rtol=1e-10,atol=1e-12)
-                        old_real=pd.read_csv(anterior/"serie_final.csv",index_col="muestra").loc[self.base.principal]
-                        privado=pd.read_csv(p/"aplicacion_protocolos.csv").query("protocolo=='original'").set_index("muestra")
-                        old_real = old_real.rename_axis("muestra")
-                        campos=["estado","configuracion","final_mM","motivo"]
-                        pd.testing.assert_frame_equal(old_real[campos].sort_index(),privado[campos].sort_index(),
-                                                      check_dtype=False,rtol=1e-10,atol=1e-12)
+                        old = pd.read_csv(anterior/"validacion_protocolos.csv")
+                        old_apl = pd.read_csv(anterior/"aplicacion_protocolos.csv")
+                        old_res = pd.read_csv(anterior/"comparacion_protocolos.csv").set_index("protocolo")
+                        old_reglas = pd.read_csv(anterior/"seleccion_interna_final.csv").set_index("id")
+                        for idx, fila in res.iterrows():
+                            nombre = fila.protocolo
+                            actual = estrategias[estrategias.protocolo.eq(nombre)].set_index("muestra")
+                            anterior_v = old[old.protocolo.eq(nombre)].set_index("muestra")
+                            pares = parear(actual.assign(anterior=anterior_v.pred_mM), "pred_mM", "anterior")
+                            for col in ["n_comunes","delta_MAE_mM","MAE_alt_mM","MAE_ref_mM","n_adicionales","MAE_adicional_mM"]:
+                                res.at[idx, col+"_vs_fbd134e"] = pares[col]
+                            for col in ["n","MAE_mM","RMSE_mM","sesgo_mM","R2_mM","especificas","generales","pendientes","jerarquia"]:
+                                res.at[idx, col+"_fbd134e"] = old_res.at[nombre, col]
+                            orig = old_apl[old_apl.protocolo.eq(nombre)].set_index("muestra")
+                            nueva = aplicacion[aplicacion.protocolo.eq(nombre)].set_index("muestra")
+                            altas = nueva[nueva.pred_mM.notna() & orig.pred_mM.isna()]
+                            motivo = "motivo_original" if nombre == "original" else "motivo_base"
+                            motivos = altas.configuracion.map(old_reglas[motivo]).value_counts().to_dict()
+                            res.at[idx, "altas_vs_fbd134e"] = len(altas)
+                            res.at[idx, "altas_fuera_rango_vs_fbd134e"] = altas.n_fuera_rango.gt(0).sum()
+                            res.at[idx, "motivo_previo_config_altas"] = json.dumps(motivos, ensure_ascii=False)
                     # El resumen de verificación solo contiene cifras agregadas por serie y estrategia.
                     efecto=par[par.referencia.eq("menor_mae")].set_index("alternativa")
                     for col in ["n_comunes","delta_MAE_pct","n_adicionales","MAE_adicional_mM",
                                 "delta_reales","delta_especificas","ganancia_cobertura_pp"]:
                         res[col+"_vs_menor"]=res.protocolo.map(efecto[col])
                     resumenes.append(res)
+                    if os.environ.get("IPRE_RESULTADOS_VERIFICACION"):
+                        salida = Path(os.environ["IPRE_RESULTADOS_VERIFICACION"])/p.name
+                        shutil.copytree(p, salida, dirs_exist_ok=True)
                     if primer_archivo is None:
                         primer_archivo=p/"validacion.csv"
                         contenido=primer_archivo.read_bytes()
@@ -126,6 +174,9 @@ class ProtocoloIndividual(unittest.TestCase):
                 self.assertEqual(s["evaluacion_externa"]["intentos"],0)
                 self.assertTrue(pd.read_csv(p/"imputaciones.csv").empty)
                 self.assertTrue((p/"informe.md").is_file())
+                self.assertFalse((p/"figuras"/"incertidumbre_individual.png").exists())
+                self.assertFalse((p/"figuras"/"incertidumbre_y_error.png").exists())
+                self.assertIsNone(s["evaluacion_externa"]["cobertura_intervalo"])
 
     def test_preparacion_conserva_matriz_y_procedencia(self):
         with tempfile.TemporaryDirectory() as d:

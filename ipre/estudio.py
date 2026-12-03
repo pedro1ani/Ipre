@@ -1,4 +1,5 @@
 """El ajuste y las consultas de una partición solo manejan un objetivo."""
+import json
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -7,7 +8,7 @@ from sklearn.model_selection import GroupKFold
 
 from .asociaciones import paneles, vector
 from .referencias import estimar
-from .transformar import a_mM, estandarizar
+from .transformar import CAMPOS_INTERVALO, a_mM, estandarizar, intervalo_nativo
 
 FAMILIAS = {
     "C1": ("metabolitos",), "C2": ("proteinas",), "C3": ("flujos",),
@@ -126,6 +127,8 @@ def ajustar_particion(base, objetivo, train, prueba, *, aplicacion=False):
                                   n_gerosa_completos=int(ger_ok.sum()),
                                   pares_ishii=rank.loc[cols, "n_ishii"].tolist(),
                                   rho=rank.loc[cols, "rho"].tolist(), **diag)
+            if "sigma_z" in local:
+                local = dict(pred_z=z_pred, **intervalo_nativo(z_pred, local["sigma_z"], mu[objetivo], sd[objetivo]))
             if local:
                 soporte[op.id] = pd.DataFrame(local, index=prueba)
             if fuente == "B" and fuente_a is not None:
@@ -134,13 +137,19 @@ def ajustar_particion(base, objetivo, train, prueba, *, aplicacion=False):
                 a, aq, ay, am, ass = fuente_a
                 control = estimar(op.metodo, op.k, a[cols].to_numpy(), ay, aq[cols].to_numpy(), ass)
                 if control is not None:
-                    pred["control:"+op.id] = a_mM(control[0], am, ass)
+                    clave = "control:"+op.id
+                    pred[clave] = a_mM(control[0], am, ass)
+                    fichas[clave] = dict(atributos=cols, media_log=am, escala_log=ass, **control[1])
+                    if "sigma_z" in control[2]:
+                        soporte[clave] = pd.DataFrame(
+                            dict(pred_z=control[0], **intervalo_nativo(control[0], control[2]["sigma_z"], am, ass)),
+                            index=prueba)
     return Ajustes(pd.DataFrame(pred, index=prueba), fichas, soporte)
 
 
 def validar(base, objetivo):
     """Evalúa la jerarquía entera fuera de grupo. Sus errores nunca eligen la regla final."""
-    from .seleccion import aplicar, calibracion, observaciones, seleccionar_tres, tras_reajuste
+    from .seleccion import aplicar, observaciones, seleccionar_tres, tras_reajuste
 
     externas, alternativas, decisiones, fichas, particion = [], [], [], [], []
     for bloque, (tr, te) in enumerate(particiones(base.principal, base.meta.grupo, 5)):
@@ -158,32 +167,52 @@ def validar(base, objetivo):
             usadas["tipo_respuesta"] = usadas.configuracion.map(
                 lambda c: ("estimacion_especifica" if POR_ID[c].p else "sustitucion_general")
                 if pd.notna(c) else "abstencion")
-            usadas["escala_log"] = usadas.configuracion.map(
-                lambda c: ajuste.fichas.get(c, {}).get("escala_log", np.nan))
-            usadas["residuo_mM"] = usadas.pred_mM - reales.verdad_mM
+            for campo in ("media_log", "escala_log", "n"):
+                valores = usadas.configuracion.map(lambda c: ajuste.fichas.get(c, {}).get(campo))
+                usadas["n_entrenamiento" if campo == "n" else campo] = pd.to_numeric(valores)
+            usadas["atributos"] = usadas.configuracion.map(lambda c: ajuste.fichas.get(c, {}).get("atributos"))
+            usadas["fuente_entrenamiento"] = usadas.configuracion.map(
+                lambda c: POR_ID[c].fuente if pd.notna(c) else None)
             externas.append(reales.join(usadas).assign(bloque=bloque, protocolo=protocolo))
-        diag = opciones_internas.set_index("id")
         for op in OPCIONES:
             clave = op.id
             ficha = ajuste.fichas.get(clave, {"atributos": [], "motivo": "fuente_u_objetivo_sin_soporte"})
             fichas.append(dict(bloque=bloque, id=clave, **ficha))
             eventos = reales.assign(bloque=bloque, id=clave,
                                     pred_mM=ajuste.pred.reindex(reales.index).get(clave, np.nan),
-                                    radio90_mM=diag.at[clave, "radio90_mM"],
-                                    escala_log=ficha.get("escala_log", np.nan))
+                                    atributos=[ficha["atributos"]] * len(reales),
+                                    n_entrenamiento=ficha.get("n", np.nan), fuente_entrenamiento=op.fuente,
+                                    media_log=ficha.get("media_log", np.nan), escala_log=ficha.get("escala_log", np.nan))
             if clave in ajuste.soporte:
                 eventos = eventos.join(ajuste.soporte[clave])
             alternativas.append(eventos)
             if op.fuente == "B":
                 control = "control:"+clave
-                radio = np.nan
-                if control in tabla:
-                    e = (tabla[control]-tabla.verdad_mM).abs().dropna()
-                    radio, _ = calibracion(e, tabla.loc[e.index, "grupo"])
-                alternativas.append(reales.assign(bloque=bloque, id=control,
-                                                   pred_mM=ajuste.pred.reindex(reales.index).get(control, np.nan),
-                                                   radio90_mM=radio, escala_log=np.nan))
+                ficha_control = ajuste.fichas.get(control, {})
+                eventos_control = reales.assign(bloque=bloque, id=control, fuente_entrenamiento="A",
+                                                atributos=[ficha["atributos"]] * len(reales),
+                                                n_entrenamiento=ficha_control.get("n", np.nan),
+                                                media_log=ficha_control.get("media_log", np.nan),
+                                                escala_log=ficha_control.get("escala_log", np.nan),
+                                                pred_mM=ajuste.pred.reindex(reales.index).get(control, np.nan))
+                if control in ajuste.soporte:
+                    eventos_control = eventos_control.join(ajuste.soporte[control])
+                alternativas.append(eventos_control)
         decisiones.append(opciones_internas.assign(bloque=bloque))
-    return (pd.concat(externas).rename_axis("muestra"), pd.concat(alternativas).rename_axis("muestra"),
+    return (evaluar_predicciones(pd.concat(externas)), evaluar_predicciones(pd.concat(alternativas)),
             pd.concat(decisiones, ignore_index=True), pd.DataFrame(fichas),
             pd.DataFrame(particion, columns=["externo", "evaluacion", "muestra", "grupo"]))
+
+def evaluar_predicciones(tabla):
+    t = tabla.rename_axis("muestra").copy()
+    for campo in CAMPOS_INTERVALO:
+        if campo not in t:
+            t[campo] = np.nan
+    if "atributos" in t:
+        t["atributos"] = t.atributos.map(lambda a: json.dumps(a, ensure_ascii=False) if isinstance(a, list) else a)
+    t["residuo_mM"] = t.pred_mM - t.verdad_mM
+    t["error_abs_mM"] = t.residuo_mM.abs()
+    t["error_abs_log"] = (np.log(t.pred_mM) - np.log(t.verdad_mM)).abs()
+    ambos = t[["verdad_mM", "inferior_mM", "superior_mM"]].notna().all(axis=1)
+    t["dentro_intervalo"] = t.verdad_mM.between(t.inferior_mM, t.superior_mM).astype("boolean").where(ambos)
+    return t

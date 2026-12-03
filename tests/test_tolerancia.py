@@ -22,7 +22,7 @@ class Tolerancia(unittest.TestCase):
         t=pd.DataFrame({"verdad_mM":10., "grupo":list("abcdefghijkl"),"bloque":np.arange(12)%3,
                         a:[11.]*10+[np.nan]*2, b:[11.04]*10+[15.]*2,c:[11.06]*12})
         h=pd.DataFrame({a:[np.nan,np.nan],b:[4.,5.],c:[4.,5.]})
-        filas=[dict(id=key,p=1,n=t[key].count(),radio90_mM=1.,SD_MAE_grupos_mM=.2,
+        filas=[dict(id=key,p=1,n=t[key].count(),SD_MAE_grupos_mM=.2,
                     estabilidad_atributos=1.) for key in (a,b,c)]
         ref=comparar_admisibles(t,filas)
         self.assertEqual(ref["id"],a)
@@ -44,7 +44,7 @@ class Tolerancia(unittest.TestCase):
         t=pd.DataFrame({"verdad_mM":10., "grupo":list("abcdefghijklmnopqrst"),
                         "bloque":np.arange(20)%3, a:[11.]*12+[np.nan]*8,
                         b:[np.nan]*12+[10.1]*8,m:[11.02]*20})
-        filas=[dict(id=k,p=int(k!=m),n=t[k].count(),radio90_mM=1.,SD_MAE_grupos_mM=.05,
+        filas=[dict(id=k,p=int(k!=m),n=t[k].count(),SD_MAE_grupos_mM=.05,
                     estabilidad_atributos=1.) for k in (a,b,m)]
         ref=comparar_admisibles(t,filas)
         self.assertFalse(filas[1]["cumple_5"])
@@ -57,7 +57,7 @@ class Tolerancia(unittest.TestCase):
         t=pd.DataFrame({"verdad_mM":10., "grupo":list("abcdefghijklm"),"bloque":np.arange(13)%3,
                         a:[11.]*13, b:[11.02]*10+[np.nan]*3,c:[11.001]*10+[11.2]*3})
         h=pd.DataFrame({a:[np.nan]*2,b:[3.,np.nan],c:[np.nan,4.]})
-        filas=[dict(id=k,p=1,n=t[k].count(),radio90_mM=1.,SD_MAE_grupos_mM=.1,
+        filas=[dict(id=k,p=1,n=t[k].count(),SD_MAE_grupos_mM=.1,
                     estabilidad_atributos=1.) for k in (a,b,c)]
         ref=comparar_admisibles(t,filas)
         self.assertTrue(all(r["cumple_5"] for r in filas))
