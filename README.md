@@ -49,6 +49,23 @@ Para saber si **el 5 % por sí mismo** ayudó, lee `efecto_tolerancia.csv`: fila
 
 La [verificación de GitHub Actions](https://github.com/pedro1ani/Ipre/actions/workflows/verificar.yml) reconstruye también el código de control y contrasta las predicciones individuales antes de publicar el archivo agregado **comparacion-seis-objetivos**. Ese archivo contiene una fila por objetivo y política, sin datos por cultivo.
 
+### Resultado en los seis metabolitos
+
+En los 30 cultivos principales de Ishii había 62 concentraciones faltantes entre estas seis series. **Los tres protocolos completaron 11.** La diferencia está en qué información usaron: el original produjo tres estimaciones específicas y ocho medianas; tanto la regla de menor MAE (0 %) como la del 5 % produjeron once estimaciones específicas. Las ocho medianas que cambiaron correspondían a fumarato (7) y AMP cíclico (1).
+
+| Objetivo | Ocultas con predicción: original / 0 % / 5 % | Total ocultas | Huecos reales al 5 %: específicas / medianas / pendientes | Cambio de MAE externo: 5 % vs. 0 % (n común) |
+|---|---:|---:|---:|---:|
+| Fumarato | 23 / 23 / 23 | 23 | 7 / 0 / 0 | -2,12 % (23) |
+| Fosfoenolpiruvato (PEP) | 0 / 9 / 9 | 22 | 0 / 0 / 8 | 0 % (9) |
+| Succinato | 15 / 21 / 21 | 27 | 3 / 0 / 0 | 0 % (21) |
+| AMP cíclico | 23 / 29 / 29 | 29 | 1 / 0 / 0 | -6,77 % (29) |
+| 2-oxoglutarato | 0 / 0 / 0 | 11 | 0 / 0 / 19 | No estimable (0) |
+| NADH | 0 / 0 / 0 | 6 | 0 / 0 / 24 | No estimable (0) |
+
+La regla del 5 % y la del 0 % respondieron a **las mismas 82 de 118 mediciones ocultas**. En esas mismas celdas el MAE bajó para fumarato y AMP cíclico y quedó igual para PEP y succinato. No hubo predicciones externas exclusivas del 5 % cuyo error pudiera medirse. El protocolo original respondió a 61 de 118: la diferencia hasta 82 ya se obtiene con la regla del 0 % y no puede atribuirse al margen. En PEP fue posible evaluar nueve predicciones externas, pero los ocho huecos reales siguieron pendientes. Para 2-oxoglutarato y NADH no hay un error estimable.
+
+El intervalo nominal del 90 % contuvo 18 de las 21 mediciones de succinato para las que se emitió y 26 de 29 en AMP cíclico. Los intervalos se comprueban en mediciones conocidas: no se puede observar el error de las concentraciones realmente faltantes. [Ejecución que produjo estas cifras](https://github.com/pedro1ani/Ipre/actions/runs/46976422519) · [CSV agregado de los seis objetivos y tres protocolos](https://github.com/pedro1ani/Ipre/actions/runs/46976422519/artifacts/15656329055).
+
 ## Dónde mirar los resultados
 
 Cada serie tiene una carpeta propia, por ejemplo `resultados/objetivos/comun__succ/`. Al ejecutar se generan las tablas detalladas, el informe y las figuras en tu copia. El notebook del repositorio se distribuye sin salidas incrustadas.
