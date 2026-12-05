@@ -9,6 +9,8 @@ Este proyecto desarrolla y evalúa una metodología para estimar concentraciones
 
 **Accesos principales:** [Notebook de análisis](notebooks/analisis.ipynb) · [Metodología técnica](METODO.md) · [Auditoría de fuentes](auditoria/README.md) · [Resultados agregados](resultados/comparacion_seis.csv) · [Verificación automatizada](https://github.com/pedro1ani/Ipre/actions/runs/47192102942).
 
+La **evaluación global de Ishii** examina las 579 series de los 30 cultivos principales. Documenta qué faltantes se pueden estimar, cuántas estimaciones requieren predictores del cultivo y cómo cambia el error frente a la mediana al incluir la predicción extrema de trietanolamina. [Resultados de los tres bloques e instrucciones de reproducción](ANALISIS_GLOBAL.md).
+
 ## Índice
 
 1. [Problema de investigación y objetivos](#1-problema-de-investigación-y-objetivos)
