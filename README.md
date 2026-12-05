@@ -9,6 +9,8 @@ Este proyecto desarrolla y evalúa una metodología para estimar concentraciones
 
 **Accesos principales:** [Notebook de análisis](notebooks/analisis.ipynb) · [Metodología técnica](METODO.md) · [Auditoría de fuentes](auditoria/README.md) · [Resultados agregados](resultados/comparacion_seis.csv) · [Verificación automatizada](https://github.com/pedro1ani/Ipre/actions/runs/47192102942).
 
+**Evaluación global de Ishii:** [tres bloques de caracterización, cobertura y calidad](ANALISIS_GLOBAL.md). Ejecutar `python -m ipre.analisis_global` para generar los resultados locales del dataset completo; el análisis individual se conserva.
+
 ## Índice
 
 1. [Problema de investigación y objetivos](#1-problema-de-investigación-y-objetivos)
