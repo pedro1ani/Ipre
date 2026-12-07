@@ -21,9 +21,10 @@ def disponibilidad(base, y):
     return m.rename_axis("muestra")
 
 
-def soporte_cultivo(base, y, muestra, op, atributos):
-    """Compatibilidad en el reajuste final, con las mismas filas observadas que el modelo."""
-    ids = base.principal if op.fuente == "A" else base.principal.append(base.gerosa)
+def soporte_cultivo(base, y, muestra, op, atributos, *, entrenamiento_ishii=None):
+    """Soporte de los donantes del ajuste final o del bloque de entrenamiento indicado."""
+    ishii = base.principal if entrenamiento_ishii is None else entrenamiento_ishii
+    ids = ishii if op.fuente == "A" else ishii.append(base.gerosa)
     ids = ids[base.x.loc[ids, y].notna()]
     medidos = base.x.loc[ids, atributos].notna()
     visibles = base.x.loc[muestra, atributos].notna()

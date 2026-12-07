@@ -22,3 +22,13 @@ class Soporte(unittest.TestCase):
         g = soporte_cultivo(b, "y", "q", Opcion("B","C1",1,"ols"), ["x"])
         self.assertEqual(g["donantes_con_solapamiento"], 4)
         self.assertTrue(g["por_predictor"]["x"]["en_rango"])
+
+    def test_soporte_externo_usa_solo_donantes_de_entrenamiento(self):
+        ids = pd.Index(["donante", "reservado", "consulta"])
+        t = pd.DataFrame({"y": [1., 2., 3.], "x": [2., 80., 64.]}, index=ids)
+        base = SimpleNamespace(x=t, fisica=t, principal=ids, gerosa=ids[:0])
+        soporte = soporte_cultivo(base, "y", "consulta", Opcion("A", "C5", 1, "ols"), ["x"],
+                                 entrenamiento_ishii=ids[:1])
+        x = soporte["por_predictor"]["x"]
+        self.assertEqual((x["n_donantes"], x["minimo"], x["maximo"]), (1, 2., 2.))
+        self.assertFalse(x["en_rango"])

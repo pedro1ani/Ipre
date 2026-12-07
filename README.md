@@ -7,9 +7,18 @@ Este proyecto desarrolla y evalúa una metodología para estimar concentraciones
  Se busca establecer **qué información permite realizar una estimación, qué tan bien generaliza el método a condiciones experimentales no utilizadas durante su ajuste y qué limitaciones presenta la concentración estimada**. El proyecto combina selección de atributos, comparación de modelos, validación cruzada, incertidumbre predictiva nativa y diagnóstico de comparabilidad experimental.
 
 
-**Accesos principales:** [Notebook de análisis](notebooks/analisis.ipynb) · [Metodología técnica](METODO.md) · [Auditoría de fuentes](auditoria/README.md) · [Resultados agregados](resultados/comparacion_seis.csv) · [Verificación automatizada](https://github.com/pedro1ani/Ipre/actions/runs/47192102942).
+## Cuadernos de análisis
 
-La **evaluación global de Ishii** examina las 579 series de los 30 cultivos principales. Documenta qué faltantes se pueden estimar, cuántas estimaciones requieren predictores del cultivo y cómo cambia el error frente a la mediana al incluir la predicción extrema de trietanolamina. [Resultados de los tres bloques e instrucciones de reproducción](ANALISIS_GLOBAL.md).
+| Pregunta | Cuaderno | Datos que utiliza |
+|---|---|---|
+| ¿Por qué se eligió este método para esta serie y qué pasó con cada faltante? | [Metodología individual](notebooks/analisis.ipynb) | Ejecuta el protocolo desde las fuentes del repositorio para el identificador elegido. PEP permite seguir un modelo específico y su respaldo. |
+| ¿Cuánta información recupera el protocolo en Ishii y con qué error externo? | [Resultados globales](notebooks/analisis_global.ipynb) | Lee los CSV de `resultados/global_ishii/`. Comprueba los denominadores y produce las figuras y tablas para el informe. |
+
+Instale las dependencias con `python -m pip install -r requirements.txt`. Abra un cuaderno en Jupyter o VS Code, seleccione ese entorno de Python y ejecute todas las celdas. Para el global, copie la exportación existente en `resultados/global_ishii/` o ajuste `DIRECTORIO_CSV` en la primera celda. Si comienza desde los datos originales puede generar esa exportación una vez con `python -m ipre.analisis_global`. El cuaderno individual acepta el nombre o el identificador de una serie. Una búsqueda ambigua devuelve los identificadores entre los cuales elegir.
+
+`EXPORTAR` guarda PNG a 320 dpi en `resultados/figuras_informe/`. `EXPORTAR_SVG` añade una versión vectorial. Los dos notebooks se distribuyen con las salidas vacías. Los resultados por cultivo y las figuras se generan localmente. La prueba de los dos notebooks ejecuta kernels nuevos y reutiliza el caso individual para ejercitar la lectura global con una exportación reducida.
+
+La evaluación global abarca las 579 series de los 30 cultivos principales de Ishii. En las siguientes secciones, las tablas de los seis objetivos de comprobación corresponden a ese subconjunto. Para el inventario, la cobertura y la validación pareada del conjunto completo, consulte la guía global. [Resultados globales](ANALISIS_GLOBAL.md) · [Metodología técnica](METODO.md) · [Auditoría de fuentes](auditoria/README.md) · [Seis objetivos](resultados/comparacion_seis.csv) · [Verificación automatizada](.github/workflows/verificar.yml).
 
 ## Índice
 
@@ -603,6 +612,7 @@ Los datos completos de las tres políticas se encuentran en [`resultados/compara
 Ipre/
 ├── README.md                         # Introducción, resultados y guía de uso
 ├── METODO.md                         # Especificación técnica de la metodología
+├── ANALISIS_GLOBAL.md                # Alcance, denominadores y datos para el informe
 ├── requirements.txt                  # Versiones de dependencias
 ├── .github/workflows/verificar.yml    # Verificación automatizada
 ├── .gitignore                        # Exclusiones del control de versiones
@@ -636,11 +646,18 @@ Ipre/
 │   ├── completar.py
 │   ├── comparar_final.py
 │   ├── informe_estudio.py
-│   └── figuras_diagnostico.py
+│   ├── figuras_diagnostico.py
+│   ├── analisis_global.py
+│   ├── vistas.py
+│   ├── vistas_individuales.py
+│   └── vistas_globales.py
 ├── notebooks/
-│   └── analisis.ipynb                # Notebook único e interactivo
+│   ├── analisis.ipynb                # Decisión para una serie
+│   └── analisis_global.ipynb         # Resultados y discusión de Ishii
 ├── resultados/
-│   └── comparacion_seis.csv          # Agregado versionado de seis objetivos
+│   ├── comparacion_seis.csv          # Agregado versionado de seis objetivos
+│   ├── global_ishii/                 # Exportación local del estudio global
+│   └── figuras_informe/              # Figuras locales de los dos cuadernos
 └── tests/                            # Pruebas automatizadas
 ```
 
@@ -664,8 +681,11 @@ Los resultados individuales en `resultados/objetivos/` y las matrices opcionales
 | [`comparar_final.py`](ipre/comparar_final.py) | Evaluación descriptiva de la serie completada. | Estadísticas, cambios de distribución y correlaciones pre/post. |
 | [`informe_estudio.py`](ipre/informe_estudio.py) | Evaluación y presentación de resultados. | Métricas, comparaciones de protocolos y fuentes, evidencia incremental, figuras e informe. |
 | [`figuras_diagnostico.py`](ipre/figuras_diagnostico.py) | Visualización de diagnósticos complementarios. | Comparabilidad, incertidumbre individual, incertidumbre frente al error y soporte por cultivo. |
+| [`analisis_global.py`](ipre/analisis_global.py) | Inventario y validación del conjunto completo. | CSV de aplicación, pares externos y resúmenes de sensibilidad. |
+| [`vistas_individuales.py`](ipre/vistas_individuales.py) y [`vistas_globales.py`](ipre/vistas_globales.py) | Tablas, figuras y lectura científica de cada cuaderno. | La primera vista llama al protocolo existente y la segunda consume exportaciones. |
+| [`vistas.py`](ipre/vistas.py) | Presentación compartida. | Formato numérico, paleta y exportación de figuras. |
 
-No se requiere ejecutar manualmente estos módulos por separado. El punto de entrada `python -m ipre` y el notebook invocan las funciones correspondientes.
+El punto de entrada `python -m ipre` ejecuta el estudio individual. `python -m ipre.analisis_global` genera el conjunto de resultados que lee el cuaderno global.
 
 ### 13.2. Fuentes, auditoría y pruebas
 

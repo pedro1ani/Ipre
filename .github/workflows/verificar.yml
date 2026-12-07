@@ -1,4 +1,4 @@
-name: Validar el protocolo individual
+name: Validar el protocolo y los dos notebooks
 on: [push, pull_request]
 permissions:
   contents: read
@@ -17,8 +17,8 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: python -m pip install -r requirements.txt
-      - name: Ejecutar el único notebook con un kernel nuevo
-        run: jupyter execute notebooks/analisis.ipynb --timeout=600
+      - name: Ejecutar los dos notebooks en kernels nuevos con resultados del caso de prueba
+        run: python tests/verificar_notebooks.py
       - name: Recuperar el control experimental para cotejar predicciones
         uses: actions/checkout@v4
         with:

@@ -1,5 +1,6 @@
 """Evaluación global Ishii: reutiliza el protocolo individual sin modificarlo."""
 import argparse
+import json
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import ExitStack
 from functools import partial
@@ -9,8 +10,8 @@ import numpy as np
 import pandas as pd
 from threadpoolctl import threadpool_limits
 
-from .completar import completar, disponibilidad
-from .estudio import MEDIANA, ajustar_particion, validar
+from .completar import completar, disponibilidad, soporte_cultivo
+from .estudio import MEDIANA, POR_ID, ajustar_particion, particiones, validar
 from .matriz import Base, RAIZ, identidad
 from .seleccion import seleccionar_tres, tras_reajuste
 
@@ -199,13 +200,31 @@ def evaluar_serie(base, y):
         p["nombre"] = nombre
         etiqueta = f"{nombre} {y}".casefold()
         p["trietanolamina"] = "triethanolamine" in etiqueta or "trietanolamina" in etiqueta
+        if p.trietanolamina.any():
+            bloques = list(particiones(base.principal, base.meta.grupo, 5))
+            elegidas = externas.loc[externas.protocolo.eq(POLITICA)]
+            detalles = []
+            for fila in p.itertuples():
+                if pd.isna(fila.configuracion) or not POR_ID[fila.configuracion].p:
+                    detalles.append(None)
+                    continue
+                atributos = json.loads(elegidas.at[fila.muestra, "atributos"])
+                donantes, _ = bloques[fila.bloque]
+                soporte = soporte_cultivo(base, y, fila.muestra, POR_ID[fila.configuracion],
+                                          atributos, entrenamiento_ishii=donantes)
+                por_predictor = soporte["por_predictor"]
+                for predictor, detalle in por_predictor.items():
+                    detalle["etiqueta"] = base.series.at[predictor, "etiqueta"]
+                    detalle["unidad"] = base.series.at[predictor, "unidad_comparable"]
+                detalles.append(json.dumps(por_predictor, ensure_ascii=False))
+            p["soporte_predictores"] = detalles
         planes, reglas, interna = seleccionar_tres(base, y, base.principal)
         consulta = base.principal[base.fisica.loc[base.principal, y].isna()]
         ajuste = ajustar_particion(base, y, base.principal, consulta, aplicacion=True)
         planes = tras_reajuste(planes, ajuste, interna, reglas)
         f = completar(base, y, planes[POLITICA], ajuste, disponibilidad(base, y))
         a = f.loc[f.candidata & f.cohorte.eq("Ishii_principal"),
-                  ["grupo", "estado", "metodo", "configuracion", "motivo"]].reset_index()
+                  ["grupo", "estado", "metodo", "configuracion", "prioridad", "motivo"]].reset_index()
     return a.assign(serie=y), p
 
 

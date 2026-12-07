@@ -45,6 +45,19 @@ El MAE micro da el mismo peso a cada celda comparable. El MAE macro da el mismo 
 
 La evaluación principal conserva la predicción extrema. Procede de una regresión lineal que recibió un valor de la tasa de producción de etanol fuera del rango de sus donantes. La transformación inversa de la predicción a mM amplificó esa extrapolación. Las otras dos filas miden su influencia sobre el promedio con los modelos ya ajustados. El error se pudo medir en positivos ocultos. La concentración real de las no detecciones sigue siendo desconocida.
 
+## Figuras y tablas del informe
+
+Abra el [notebook global](notebooks/analisis_global.ipynb) para reproducir desde los CSV los mapas del inventario completo y de las series elegibles, el desglose por cultivo y perturbación, la cobertura por tramo y por número de positivos, los métodos, las abstenciones, las comparaciones de MAE y la sensibilidad. El [notebook individual](notebooks/analisis.ipynb) reconstruye la decisión para una serie. Ambas vistas explican los denominadores y exportan cada figura a 320 dpi. La exportación SVG se activa en la celda de parámetros.
+
+La evaluación completa conserva la trietanolamina. El cuaderno calcula además el efecto de retirar la serie con mayor reducción absoluta del MAE y el efecto conjunto de retirarla junto a la trietanolamina. La elección de estos extremos es retrospectiva. Para las diferencias relativas se requiere un MAE de referencia positivo.
+
+El lector verifica las claves de las celdas y contrasta los recuentos, errores y denominadores de los CSV detallados. En una carpeta sin resultados indica cómo generarlos. Una exportación de solo caracterización permite consultar el inventario. Si no existe el nombre canónico de un CSV, se admite una copia con sufijo numérico de descarga. Si existen varias, se debe identificar la ejecución deseada mediante el nombre canónico.
+
+| Campo de trazabilidad | Interpretación y compatibilidad |
+|---|---|
+| `prioridad` en `aplicaciones.csv` | Primera opción o respaldo efectivamente aplicado. Con exportaciones antiguas, el papel en la jerarquía se declara indeterminado. |
+| `soporte_predictores` en las predicciones externas de trietanolamina | Valor del predictor y rango de sus donantes en el bloque externo. Una exportación que carece de este campo todavía permite localizar el error y medir su influencia. |
+
 ## Reproducción y archivos
 
 Ejecutar desde la raíz del repositorio con las dependencias de `requirements.txt`. La primera orden genera el inventario y el mapa. La segunda ejecuta los tres bloques. El parámetro opcional `--procesos N` distribuye series independientes entre N procesos. El valor predeterminado es uno.
@@ -52,6 +65,7 @@ Ejecutar desde la raíz del repositorio con las dependencias de `requirements.tx
 ```bash
 python -m ipre.analisis_global --solo-caracterizar
 python -m ipre.analisis_global
+python tests/verificar_notebooks.py
 python -m unittest discover -s tests -v
 ```
 
